@@ -1,41 +1,22 @@
 const express = require('express');
-const multer = require('multer');
 const path = require('path');
-const fs = require('fs');
 const Document = require('../models/Document');
 const auth = require('../middleware/auth');
+const {
+  createUploader,
+  saveUploadedFile,
+  cleanupLocalTempFile,
+  deleteUploadedFile,
+} = require('../config/upload');
 
 const router = express.Router();
 
-// --- 1. MULTER CONFIGURATION ---
-const storage = multer.diskStorage({
-  destination: function (req, file, cb) {
-    const uploadDir = path.join(__dirname, '../uploads/documents');
-    // Ensure the directory exists
-    if (!fs.existsSync(uploadDir)) {
-      fs.mkdirSync(uploadDir, { recursive: true });
-    }
-    cb(null, uploadDir);
-  },
-  filename: function (req, file, cb) {
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    cb(null, uniqueSuffix + path.extname(file.originalname));
-  }
-});
-
-const upload = multer({
-  storage: storage,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB limit
-  fileFilter: function (req, file, cb) {
-    const allowedTypes = /pdf|jpeg|jpg|png|doc|docx|webp/;
-    const extname = allowedTypes.test(path.extname(file.originalname).toLowerCase());
-    const mimetype = allowedTypes.test(file.mimetype);
-
-    if (extname && mimetype) {
-      return cb(null, true);
-    }
-    cb(new Error('Only PDF, images, and Word documents are allowed!'));
-  }
+// --- 1. MULTER / CLOUDINARY CONFIGURATION ---
+const upload = createUploader({
+  subfolder: 'documents',
+  maxSizeMB: 5,
+  allowedTypes: /pdf|jpeg|jpg|png|doc|docx|webp/,
+  errorMessage: 'Only PDF, images, and Word documents are allowed!',
 });
 
 // --- 2. ROUTES ---
@@ -54,16 +35,16 @@ router.post('/upload', [auth, upload.single('file')], async (req, res) => {
     const { relatedTo, relatedId, name } = req.body;
 
     if (!relatedTo || !relatedId) {
-      // Cleanup the uploaded file if metadata is missing
-      if (req.file) {
-        fs.unlinkSync(req.file.path);
-      }
+      // Cleanup the uploaded temp file if metadata is missing
+      cleanupLocalTempFile(req.file);
       return res.status(400).json({ msg: 'relatedTo and relatedId are required' });
     }
 
+    const fileUrl = await saveUploadedFile(req.file, 'documents', 'auto');
+
     const newDocument = new Document({
       name: name || req.file.originalname,
-      fileUrl: `/uploads/documents/${req.file.filename}`,
+      fileUrl,
       fileType: path.extname(req.file.originalname).substring(1),
       relatedTo,
       relatedId,
@@ -114,11 +95,8 @@ router.delete('/:id', auth, async (req, res) => {
     //   return res.status(401).json({ msg: 'User not authorized' });
     // }
 
-    // Delete file from disk
-    const filePath = path.join(__dirname, '..', document.fileUrl);
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
-    }
+    // Delete file from Cloudinary or disk
+    await deleteUploadedFile(document.fileUrl);
 
     await Document.findByIdAndDelete(req.params.id);
 

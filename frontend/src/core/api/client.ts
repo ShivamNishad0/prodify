@@ -1,6 +1,16 @@
 import axios from 'axios';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api';
+export const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001/api';
+export const BACKEND_URL = API_URL.replace(/\/api\/?$/, '');
+
+export function getBackendAssetUrl(assetPath: string): string {
+    if (!assetPath) return '';
+    if (assetPath.startsWith('http://') || assetPath.startsWith('https://')) {
+        return assetPath;
+    }
+    const normalizedPath = assetPath.startsWith('/') ? assetPath : `/${assetPath}`;
+    return `${BACKEND_URL}${normalizedPath}`;
+}
 
 const apiClient = axios.create({
     baseURL: API_URL,

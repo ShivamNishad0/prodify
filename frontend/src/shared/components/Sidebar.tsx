@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { FaHome, FaBox, FaListAlt, FaShoppingCart, FaUsers, FaChartLine, FaCog, FaQuestionCircle, FaInfoCircle, FaUserShield, FaTasks, FaDollarSign, FaChartPie, FaEnvelope } from "react-icons/fa";
 import { SiMarko } from "react-icons/si";
 import { useAuth } from '@/providers/AuthProvider';
+import { getBackendAssetUrl } from '@/core/api/client';
 
 interface SidebarProps {
     isOpen: boolean;
@@ -96,7 +97,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen }) => {
             >
                 {user?.avatar ? (
                     <img
-                        src={user.avatar.startsWith('http') ? user.avatar : `http://localhost:5001${user.avatar}`}
+                        src={getBackendAssetUrl(user.avatar)}
                         alt="Profile"
                         className="w-8 h-8 rounded-full object-cover border-2 border-brand-primary"
                     />

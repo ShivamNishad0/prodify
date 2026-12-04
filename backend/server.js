@@ -11,13 +11,14 @@ dotenv.config();
 
 // --- 2. EXPRESS INITIALIZATION ---
 const app = express();
+app.set('trust proxy', 1);
 
-const PORT = 5001;
+const PORT = process.env.PORT || 5001;
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/crm';
 
 // The frontend origins that are allowed access (including the reported 5173)
-const ALLOWED_ORIGINS = process.env.CORS_ORIGINS ? 
-                        process.env.CORS_ORIGINS.split(',') : 
+const ALLOWED_ORIGINS = process.env.CORS_ORIGINS ?
+                        process.env.CORS_ORIGINS.split(',').map(origin => origin.trim()).filter(Boolean) :
                         ['http://localhost:5173', 'http://localhost:5174', 'http://localhost:3000'];
 
 

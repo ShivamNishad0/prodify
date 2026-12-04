@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '@/providers/AuthProvider';
-import apiClient from '@/core/api/client';
+import apiClient, { getBackendAssetUrl } from '@/core/api/client';
 import { FiUser, FiMail, FiPhone, FiMapPin, FiGlobe, FiBriefcase, FiCamera, FiLock, FiSave, FiAlertCircle, FiCheckCircle, FiFacebook, FiTwitter, FiLinkedin, FiInstagram, FiX } from 'react-icons/fi';
 
 const ProfileDetails = () => {
@@ -188,7 +188,7 @@ const ProfileDetails = () => {
                     <div className="w-32 h-32 rounded-full border-4 border-white/20 p-1 bg-white/10 overflow-hidden">
                         {profile.avatar ? (
                             <img
-                                src={profile.avatar.startsWith('http') ? profile.avatar : `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001'}${profile.avatar}`}
+                                src={getBackendAssetUrl(profile.avatar)}
                                 alt={profile.name}
                                 className="w-full h-full rounded-full object-cover"
                             />

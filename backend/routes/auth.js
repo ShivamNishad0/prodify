@@ -3,10 +3,12 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const nodemailer = require('nodemailer');
 const crypto = require('crypto');
-const multer = require('multer');
-const path = require('path');
-const fs = require('fs');
 const User = require('../models/User');
+const {
+  createUploader,
+  saveUploadedFile,
+  deleteUploadedFile,
+} = require('../config/upload');
 
 const auth = require('../middleware/auth');
 
@@ -24,33 +26,12 @@ router.get('/users', auth, async (req, res) => {
   }
 });
 
-// Configure multer for avatar uploads
-const avatarStorage = multer.diskStorage({
-  destination: function (req, file, cb) {
-    const uploadDir = path.join(__dirname, '../uploads/avatars');
-    if (!fs.existsSync(uploadDir)) {
-      fs.mkdirSync(uploadDir, { recursive: true });
-    }
-    cb(null, uploadDir);
-  },
-  filename: function (req, file, cb) {
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    cb(null, uniqueSuffix + path.extname(file.originalname));
-  }
-});
-
-const avatarUpload = multer({
-  storage: avatarStorage,
-  limits: { fileSize: 2 * 1024 * 1024 }, // 2MB limit
-  fileFilter: function (req, file, cb) {
-    const filetypes = /jpeg|jpg|png|gif|webp/;
-    const mimetype = filetypes.test(file.mimetype);
-    const extname = filetypes.test(path.extname(file.originalname).toLowerCase());
-    if (mimetype && extname) {
-      return cb(null, true);
-    }
-    cb(new Error('Only image files are allowed!'));
-  }
+// Configure upload for avatar uploads (Cloudinary or local disk fallback)
+const avatarUpload = createUploader({
+  subfolder: 'avatars',
+  maxSizeMB: 2,
+  allowedTypes: /jpeg|jpg|png|gif|webp/,
+  errorMessage: 'Only image files are allowed!',
 });
 
 
@@ -396,15 +377,14 @@ router.put('/avatar', avatarUpload.single('avatar'), async (req, res) => {
     // Delete old avatar if exists
     const oldUser = await User.findById(decoded.user.id);
     if (oldUser && oldUser.avatar) {
-      const oldAvatarPath = path.join(__dirname, '..', oldUser.avatar);
-      if (fs.existsSync(oldAvatarPath)) {
-        fs.unlinkSync(oldAvatarPath);
-      }
+      await deleteUploadedFile(oldUser.avatar);
     }
+
+    const avatarUrl = await saveUploadedFile(req.file, 'avatars', 'image');
 
     const user = await User.findByIdAndUpdate(
       decoded.user.id,
-      { avatar: `/uploads/avatars/${req.file.filename}` },
+      { avatar: avatarUrl },
       { new: true }
     ).select('-password');
 

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useState, useEffect } from 'react';
 import { FaBell, FaEnvelope, FaUserCircle, FaSignOutAlt } from 'react-icons/fa';
 import { useAuth } from '@/providers/AuthProvider';
+import { getBackendAssetUrl } from '@/core/api/client';
 
 const Navbar = () => {
     const router = useRouter();
@@ -55,7 +56,7 @@ const Navbar = () => {
                     >
                         {user?.avatar ? (
                             <img
-                                src={user.avatar.startsWith('http') ? user.avatar : `http://localhost:5001${user.avatar}`}
+                                src={getBackendAssetUrl(user.avatar)}
                                 alt="Profile"
                                 className="w-10 h-10 rounded-full object-cover cursor-pointer border-2 border-brand-primary"
                             />

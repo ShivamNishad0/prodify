@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { FiDownload, FiTrendingUp, FiUsers, FiDollarSign } from 'react-icons/fi';
-import apiClient from '@/core/api/client';
+import apiClient, { API_URL } from '@/core/api/client';
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -54,7 +54,7 @@ export default function Reports() {
     }, []);
 
     const handleExport = (type: string) => {
-        window.open(`http://localhost:5001/api/analytics/export?type=${type}`, '_blank');
+        window.open(`${API_URL}/analytics/export?type=${type}`, '_blank');
     };
 
     if (loading) return <div className="p-10 text-center text-gray-500">Loading reports...</div>;

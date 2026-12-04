@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import apiClient from '@/core/api/client';
+import apiClient, { getBackendAssetUrl } from '@/core/api/client';
 import { 
     FiUpload, FiFile, FiTrash2, FiDownload, FiEye, 
     FiFileText, FiImage, FiX, FiCheck, FiLoader, FiAlertCircle 
@@ -108,7 +108,7 @@ const DocumentManager: React.FC<DocumentManagerProps> = ({ relatedTo, relatedId 
     };
 
     const handlePreview = (doc: Document) => {
-        const fullUrl = `http://localhost:5001${doc.fileUrl}`;
+        const fullUrl = getBackendAssetUrl(doc.fileUrl);
         setPreviewUrl(fullUrl);
         setPreviewType(doc.fileType.toLowerCase());
     };
@@ -175,7 +175,7 @@ const DocumentManager: React.FC<DocumentManagerProps> = ({ relatedTo, relatedId 
                                     <FiEye />
                                 </button>
                                 <a 
-                                    href={`http://localhost:5001${doc.fileUrl}`} 
+                                    href={getBackendAssetUrl(doc.fileUrl)} 
                                     download 
                                     target="_blank" 
                                     rel="noreferrer"
