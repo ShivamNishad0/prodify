@@ -4,5 +4,6 @@ backend/.env
 auth-debug-plan.md
 ADMIN_LOGIN_GUIDE.md
 credentials.txt
+keycloak-24.0.4/
 # Local Netlify folder
 .netlify

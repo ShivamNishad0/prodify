@@ -7,8 +7,8 @@ const router = express.Router();
 // Get all customers with metrics
 router.get('/', auth, async (req, res) => {
   try {
-    const { tags, segment, industry, companySize, region } = req.query;
-    let query = {};
+    const { tags, segment, industry, companySize, region, includeDeleted } = req.query;
+    let query = includeDeleted === 'true' ? {} : { isDeleted: { $ne: true } };
     if (tags) query.tags = { $in: tags.split(',') };
     if (segment) query.segment = segment;
     if (industry) query.industry = industry;
@@ -100,14 +100,36 @@ router.put('/:id', auth, async (req, res) => {
   }
 });
 
-// Delete customer
+// Soft-delete customer
 router.delete('/:id', auth, async (req, res) => {
   try {
-    const customer = await Customer.findByIdAndDelete(req.params.id);
+    const customer = await Customer.findByIdAndUpdate(
+      req.params.id,
+      { isDeleted: true, deletedAt: new Date() },
+      { new: true }
+    );
     if (!customer) {
       return res.status(404).json({ msg: 'Customer not found' });
     }
-    res.json({ msg: 'Customer deleted' });
+    res.json({ msg: 'Customer archived' });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+// Restore soft-deleted customer
+router.put('/:id/restore', auth, async (req, res) => {
+  try {
+    const customer = await Customer.findByIdAndUpdate(
+      req.params.id,
+      { isDeleted: false, deletedAt: null },
+      { new: true }
+    );
+    if (!customer) {
+      return res.status(404).json({ msg: 'Customer not found' });
+    }
+    res.json(customer);
   } catch (err) {
     console.error(err.message);
     res.status(500).send('Server error');

@@ -26,6 +26,8 @@ const customerSchema = new mongoose.Schema({
   annualRevenue: { type: Number },
   region: { type: String },
   source: { type: String },
+  isDeleted: { type: Boolean, default: false },
+  deletedAt: { type: Date, default: null },
 }, { timestamps: true });
 
 module.exports = mongoose.model('Customer', customerSchema);

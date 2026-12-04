@@ -11,7 +11,8 @@ const router = express.Router();
  */
 router.get('/', auth, async (req, res) => {
   try {
-    const contracts = await Contract.find()
+    const query = req.query.includeDeleted === 'true' ? {} : { isDeleted: { $ne: true } };
+    const contracts = await Contract.find(query)
       .populate('customer', 'name email')
       .populate('deal', 'title')
       .sort({ createdAt: -1 });
@@ -83,8 +84,28 @@ router.put('/:id', auth, async (req, res) => {
  */
 router.delete('/:id', auth, async (req, res) => {
   try {
-    await Contract.findByIdAndDelete(req.params.id);
-    res.json({ msg: 'Contract removed' });
+    const contract = await Contract.findByIdAndUpdate(
+      req.params.id,
+      { isDeleted: true, deletedAt: new Date() },
+      { new: true }
+    );
+    if (!contract) return res.status(404).json({ msg: 'Contract not found' });
+    res.json({ msg: 'Contract archived' });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+router.put('/:id/restore', auth, async (req, res) => {
+  try {
+    const contract = await Contract.findByIdAndUpdate(
+      req.params.id,
+      { isDeleted: false, deletedAt: null },
+      { new: true }
+    );
+    if (!contract) return res.status(404).json({ msg: 'Contract not found' });
+    res.json(contract);
   } catch (err) {
     console.error(err.message);
     res.status(500).send('Server error');

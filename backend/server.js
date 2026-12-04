@@ -5,6 +5,8 @@ const mongoose = require('mongoose');
 const cors = require('cors');
 const dotenv = require('dotenv');
 const path = require('path');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
 
 // --- 1. CONFIGURATION LOADING ---
 dotenv.config();
@@ -51,12 +53,28 @@ const connectDB = async () => {
 };
 
 // --- 5. MIDDLEWARE ---
+app.use(helmet({
+  crossOriginResourcePolicy: { policy: 'cross-origin' }
+}));
+
 app.use(cors({
   origin: ALLOWED_ORIGINS, // Whitelist of frontend origins
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization']
 }));
+
+// Rate limiting for authentication endpoints
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { msg: 'Too many authentication attempts, please try again later.' }
+});
+app.use('/api/auth/login', authLimiter);
+app.use('/api/auth/forgot-password', authLimiter);
+app.use('/api/auth/reset-password', authLimiter);
 
 // B. Express JSON Parser
 app.use(express.json());
@@ -95,6 +113,7 @@ app.use('/api/tenders', require('./routes/tenders'));
 app.use('/api/tasks', require('./routes/tasks'));
 app.use('/api/documents', require('./routes/documents'));
 app.use('/api/contracts', require('./routes/contracts'));
+app.use('/api/search', require('./routes/search'));
 
 // Keycloak authentication routes (if configured)
 if (keycloakRoutes) {
@@ -104,6 +123,18 @@ if (keycloakRoutes) {
 // Basic health check route
 app.get('/', (req, res) => {
   res.status(200).json({ status: 'API is running', service: 'CRM Backend' });
+});
+
+// Global error handler (Multer limits, validation, unexpected errors)
+app.use((err, req, res, next) => {
+  if (err.code === 'LIMIT_FILE_SIZE') {
+    return res.status(400).json({ msg: 'File is too large. Please upload a smaller file.' });
+  }
+  if (err.message && (err.message.includes('allowed!') || err.name === 'MulterError')) {
+    return res.status(400).json({ msg: err.message });
+  }
+  console.error('Unhandled error:', err.stack || err.message);
+  res.status(err.status || 500).json({ msg: err.message || 'Internal server error' });
 });
 
 

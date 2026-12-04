@@ -2,7 +2,8 @@
 
 import React, { useState, useEffect } from 'react';
 import { FiDownload, FiTrendingUp, FiUsers, FiDollarSign } from 'react-icons/fi';
-import apiClient, { API_URL } from '@/core/api/client';
+import apiClient from '@/core/api/client';
+import { downloadAuthenticatedFile } from '@/core/api/client';
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -53,8 +54,12 @@ export default function Reports() {
         fetchData();
     }, []);
 
-    const handleExport = (type: string) => {
-        window.open(`${API_URL}/analytics/export?type=${type}`, '_blank');
+    const handleExport = async (type: string) => {
+        try {
+            await downloadAuthenticatedFile(`/analytics/export?type=${type}`, `${type}_export.csv`);
+        } catch (err) {
+            console.error('Failed to export report', err);
+        }
     };
 
     if (loading) return <div className="p-10 text-center text-gray-500">Loading reports...</div>;

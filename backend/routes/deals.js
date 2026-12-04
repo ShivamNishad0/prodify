@@ -1,13 +1,15 @@
 const express = require('express');
 const auth = require('../middleware/auth');
 const Deal = require('../models/Deal');
+const Contract = require('../models/Contract');
+const { logActivity, notifyUser } = require('../utils/crmAutomation');
 
 const router = express.Router();
 
 // Get pipeline summary
 router.get('/pipeline/summary', auth, async (req, res) => {
   try {
-    const deals = await Deal.find();
+    const deals = await Deal.find({ isDeleted: { $ne: true } });
     
     let totalValue = 0;
     const stageValues = {};
@@ -35,18 +37,31 @@ router.get('/pipeline/summary', auth, async (req, res) => {
   }
 });
 
-// Get all deals
+// Get all deals (supports optional ?page=&limit=&search=)
 router.get('/', auth, async (req, res) => {
   try {
-    const { stage, assignedTo } = req.query;
-    let query = {};
+    const { stage, assignedTo, search, includeDeleted, page, limit } = req.query;
+    let query = includeDeleted === 'true' ? {} : { isDeleted: { $ne: true } };
     if (stage) query.stage = stage;
     if (assignedTo) query.assignedTo = assignedTo;
+    if (search) query.title = { $regex: search, $options: 'i' };
 
-    const deals = await Deal.find(query)
+    const baseQuery = Deal.find(query)
       .populate('customer', 'name email')
       .populate('assignedTo', 'name')
       .sort({ expectedCloseDate: 1 });
+
+    if (page !== undefined) {
+      const pageNum = Math.max(1, parseInt(page, 10) || 1);
+      const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
+      const [data, total] = await Promise.all([
+        baseQuery.skip((pageNum - 1) * limitNum).limit(limitNum),
+        Deal.countDocuments(query),
+      ]);
+      return res.json({ data, pagination: { total, page: pageNum, limit: limitNum, pages: Math.ceil(total / limitNum) } });
+    }
+
+    const deals = await baseQuery;
     res.json(deals);
   } catch (err) {
     console.error(err.message);
@@ -76,6 +91,26 @@ router.post('/', auth, async (req, res) => {
     const dealData = req.body;
     const deal = new Deal(dealData);
     await deal.save();
+
+    if (deal.customer) {
+      await logActivity({
+        type: 'status_change',
+        description: `New deal created: "${deal.title}" ($${deal.value || 0})`,
+        model: 'Customer',
+        id: deal.customer,
+        performedBy: req.user?.id,
+        metadata: { dealId: deal._id },
+      });
+    }
+
+    if (deal.assignedTo && String(deal.assignedTo) !== String(req.user?.id)) {
+      await notifyUser({
+        userId: deal.assignedTo,
+        message: `New deal assigned to you: "${deal.title}"`,
+        type: 'info',
+      });
+    }
+
     res.json(deal);
   } catch (err) {
     console.error(err.message);
@@ -86,10 +121,57 @@ router.post('/', auth, async (req, res) => {
 // Update deal
 router.put('/:id', auth, async (req, res) => {
   try {
-    const updateData = req.body;
-    updateData.updatedAt = Date.now();
+    const existingDeal = await Deal.findById(req.params.id);
+    if (!existingDeal) return res.status(404).json({ msg: 'Deal not found' });
+
+    const updateData = { ...req.body, updatedAt: Date.now() };
     const deal = await Deal.findByIdAndUpdate(req.params.id, updateData, { new: true });
-    if (!deal) return res.status(404).json({ msg: 'Deal not found' });
+
+    if (req.body.stage && req.body.stage !== existingDeal.stage) {
+      if (deal.customer) {
+        await logActivity({
+          type: 'status_change',
+          description: `Deal "${deal.title}" moved from ${existingDeal.stage} to ${deal.stage}`,
+          model: 'Customer',
+          id: deal.customer,
+          performedBy: req.user?.id,
+          metadata: { dealId: deal._id },
+        });
+      }
+
+      if (deal.stage === 'closed_won' && deal.customer) {
+        const existingContract = await Contract.findOne({ deal: deal._id });
+        if (!existingContract) {
+          await Contract.create({
+            title: `${deal.title} - Agreement`,
+            customer: deal.customer,
+            deal: deal._id,
+            status: 'Draft',
+            value: deal.value || 0,
+            startDate: new Date(),
+            notes: `Auto-generated when deal "${deal.title}" was marked closed_won`,
+          });
+        }
+        await notifyUser({
+          userId: deal.assignedTo || req.user?.id,
+          message: `Deal won: "${deal.title}" ($${deal.value || 0}). Draft contract created!`,
+          type: 'success',
+        });
+      }
+    }
+
+    if (
+      req.body.assignedTo &&
+      String(req.body.assignedTo) !== String(existingDeal.assignedTo || '') &&
+      String(req.body.assignedTo) !== String(req.user?.id)
+    ) {
+      await notifyUser({
+        userId: req.body.assignedTo,
+        message: `Deal "${deal.title}" has been assigned to you`,
+        type: 'info',
+      });
+    }
+
     res.json(deal);
   } catch (err) {
     console.error(err.message);
@@ -97,12 +179,32 @@ router.put('/:id', auth, async (req, res) => {
   }
 });
 
-// Delete deal
+// Soft-delete deal
 router.delete('/:id', auth, async (req, res) => {
   try {
-    const deal = await Deal.findByIdAndDelete(req.params.id);
+    const deal = await Deal.findByIdAndUpdate(
+      req.params.id,
+      { isDeleted: true, deletedAt: new Date() },
+      { new: true }
+    );
     if (!deal) return res.status(404).json({ msg: 'Deal not found' });
-    res.json({ msg: 'Deal deleted' });
+    res.json({ msg: 'Deal archived' });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+// Restore soft-deleted deal
+router.put('/:id/restore', auth, async (req, res) => {
+  try {
+    const deal = await Deal.findByIdAndUpdate(
+      req.params.id,
+      { isDeleted: false, deletedAt: null },
+      { new: true }
+    );
+    if (!deal) return res.status(404).json({ msg: 'Deal not found' });
+    res.json(deal);
   } catch (err) {
     console.error(err.message);
     res.status(500).send('Server error');

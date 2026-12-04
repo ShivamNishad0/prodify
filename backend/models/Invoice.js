@@ -23,7 +23,9 @@ const invoiceSchema = new mongoose.Schema({
   dueDate: { type: Date },
   paidAt: { type: Date },
   sentAt: { type: Date },
-  notes: { type: String }
+  notes: { type: String },
+  isDeleted: { type: Boolean, default: false },
+  deletedAt: { type: Date, default: null }
 }, { timestamps: true });
 
 invoiceSchema.pre('save', async function(next) {

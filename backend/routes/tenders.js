@@ -1,11 +1,13 @@
 const express = require('express');
 const router = express.Router();
 const Tender = require('../models/Tender');
+const auth = require('../middleware/auth');
+const { authorizeRoles } = require('../middleware/roleAuth');
 
 // @route   GET api/tenders
 // @desc    Get all tenders
-// @access  Public
-router.get('/', async (req, res) => {
+// @access  Private
+router.get('/', auth, async (req, res) => {
   try {
     const { 
       category, 
@@ -69,7 +71,7 @@ router.get('/', async (req, res) => {
 // @route   GET api/tenders/:id
 // @desc    Get single tender by ID
 // @access  Public
-router.get('/:id', async (req, res) => {
+router.get('/:id', auth, async (req, res) => {
   try {
     const tender = await Tender.findById(req.params.id);
     
@@ -90,7 +92,7 @@ router.get('/:id', async (req, res) => {
 // @route   GET api/tenders/search/:query
 // @desc    Search tenders
 // @access  Public
-router.get('/search/:query', async (req, res) => {
+router.get('/search/:query', auth, async (req, res) => {
   try {
     const query = req.params.query;
     
@@ -115,7 +117,7 @@ router.get('/search/:query', async (req, res) => {
 // @route   GET api/tenders/categories
 // @desc    Get all unique categories
 // @access  Public
-router.get('/categories/list', async (req, res) => {
+router.get('/categories/list', auth, async (req, res) => {
   try {
     const categories = await Tender.distinct('category');
     res.json(categories);
@@ -128,7 +130,7 @@ router.get('/categories/list', async (req, res) => {
 // @route   POST api/tenders
 // @desc    Create a new tender (Admin only)
 // @access  Private (Admin)
-router.post('/', async (req, res) => {
+router.post('/', [auth, authorizeRoles('admin', 'ceo', 'manager')], async (req, res) => {
   try {
     const newTender = new Tender(req.body);
     const tender = await newTender.save();
@@ -142,7 +144,7 @@ router.post('/', async (req, res) => {
 // @route   PUT api/tenders/:id
 // @desc    Update a tender (Admin only)
 // @access  Private (Admin)
-router.put('/:id', async (req, res) => {
+router.put('/:id', [auth, authorizeRoles('admin', 'ceo', 'manager')], async (req, res) => {
   try {
     let tender = await Tender.findById(req.params.id);
 
@@ -166,7 +168,7 @@ router.put('/:id', async (req, res) => {
 // @route   DELETE api/tenders/:id
 // @desc    Delete a tender (Admin only)
 // @access  Private (Admin)
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', [auth, authorizeRoles('admin', 'ceo', 'manager')], async (req, res) => {
   try {
     const tender = await Tender.findById(req.params.id);
 

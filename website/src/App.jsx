@@ -1,8 +1,8 @@
 import { Routes, Route } from "react-router-dom";
 import React from "react";
 import { WebsiteAuthProvider } from "./contexts/WebsiteAuthContext";
-import Navbar from "@shared/components/Navbar";
-import Footer from "@shared/components/Footer";
+import Navbar from "./components/Navbar";
+import Footer from "./components/Footer";
 import Offers from "./components/Offers";
 import Headerforcategory from "./components/Headerforcategory";
 import Topdeals from "./components/Topdeals";

@@ -31,6 +31,14 @@ const contractSchema = new mongoose.Schema({
   },
   notes: {
     type: String,
+  },
+  isDeleted: {
+    type: Boolean,
+    default: false,
+  },
+  deletedAt: {
+    type: Date,
+    default: null,
   }
 }, { timestamps: true });
 

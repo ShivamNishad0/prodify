@@ -19,7 +19,9 @@ const dealSchema = new mongoose.Schema({
     price: { type: Number, default: 0 }
   }],
   notes: { type: String },
-  lostReason: { type: String }
+  lostReason: { type: String },
+  isDeleted: { type: Boolean, default: false },
+  deletedAt: { type: Date, default: null }
 }, { timestamps: true });
 
 module.exports = mongoose.model('Deal', dealSchema);

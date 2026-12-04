@@ -8,8 +8,8 @@ const router = express.Router();
 // Get all
 router.get('/', auth, async (req, res) => {
   try {
-    const { status, customer, startDate, endDate } = req.query;
-    let query = {};
+    const { status, customer, startDate, endDate, includeDeleted } = req.query;
+    let query = includeDeleted === 'true' ? {} : { isDeleted: { $ne: true } };
     if (status) query.status = status;
     if (customer) query.customer = customer;
     if (startDate && endDate) query.createdAt = { $gte: new Date(startDate), $lte: new Date(endDate) };
@@ -91,15 +91,33 @@ router.put('/:id/paid', auth, async (req, res) => {
   }
 });
 
-// Delete Draft
+// Soft-delete Draft
 router.delete('/:id', auth, async (req, res) => {
   try {
     const invoice = await Invoice.findById(req.params.id);
     if (!invoice) return res.status(404).json({ msg: 'Invoice not found' });
     if (invoice.status !== 'draft') return res.status(400).json({ msg: 'Only draft invoices can be deleted' });
     
-    await invoice.deleteOne();
-    res.json({ msg: 'Invoice deleted' });
+    invoice.isDeleted = true;
+    invoice.deletedAt = new Date();
+    await invoice.save();
+    res.json({ msg: 'Invoice archived' });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+// Restore soft-deleted invoice
+router.put('/:id/restore', auth, async (req, res) => {
+  try {
+    const invoice = await Invoice.findByIdAndUpdate(
+      req.params.id,
+      { isDeleted: false, deletedAt: null },
+      { new: true }
+    );
+    if (!invoice) return res.status(404).json({ msg: 'Invoice not found' });
+    res.json(invoice);
   } catch (err) {
     console.error(err.message);
     res.status(500).send('Server error');

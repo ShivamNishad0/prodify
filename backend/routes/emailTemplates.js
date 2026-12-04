@@ -5,11 +5,15 @@ const nodemailer = require('nodemailer');
 
 const router = express.Router();
 
-// Mock transporter for demo purposes
+// Configure SMTP transporter from environment variables
 const transporter = nodemailer.createTransport({
-  host: 'smtp.ethereal.email',
-  port: 587,
-  auth: { user: 'demo@ethereal.email', pass: 'demo' }
+  host: process.env.SMTP_HOST,
+  port: Number(process.env.SMTP_PORT) || 587,
+  secure: Number(process.env.SMTP_PORT) === 465,
+  auth: {
+    user: process.env.SMTP_USER,
+    pass: process.env.SMTP_PASS,
+  },
 });
 
 // Get all templates
@@ -83,9 +87,19 @@ router.post('/send', auth, async (req, res) => {
       }
     }
 
-    // In a real app, send actual email here.
-    // For demo, we just log and return success.
-    console.log(`Sending email to ${to} with subject: ${finalSubject}`);
+    if (!to) {
+      return res.status(400).json({ msg: 'Recipient email (to) is required' });
+    }
+    if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) {
+      return res.status(500).json({ msg: 'SMTP email service is not configured on the server' });
+    }
+
+    await transporter.sendMail({
+      from: process.env.SMTP_USER,
+      to,
+      subject: finalSubject,
+      html: finalHtml,
+    });
     
     // Log the activity to recent activity (optional integration)
     const Activity = require('../models/Activity');

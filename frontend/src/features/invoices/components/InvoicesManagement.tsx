@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { FiSearch, FiDownload, FiCheck, FiPlus, FiSend } from 'react-icons/fi';
-import apiClient, { API_URL } from '@/core/api/client';
+import apiClient, { downloadAuthenticatedFile } from '@/core/api/client';
 
 export default function InvoicesManagement() {
     const [invoices, setInvoices] = useState<any[]>([]);
@@ -33,8 +33,12 @@ export default function InvoicesManagement() {
         }
     };
 
-    const downloadPDF = (id: string) => {
-        window.open(`${API_URL}/invoices/${id}/pdf`, '_blank'); // Using local API endpoint for proxy
+    const downloadPDF = async (id: string) => {
+        try {
+            await downloadAuthenticatedFile(`/invoices/${id}/pdf`, `invoice-${id}.pdf`);
+        } catch (err) {
+            console.error('Failed to download invoice PDF', err);
+        }
     };
 
     const getStatusBadge = (status: string) => {
