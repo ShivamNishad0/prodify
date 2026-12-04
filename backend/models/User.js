@@ -16,8 +16,25 @@ const userSchema = new mongoose.Schema({
   },
   role: {
     type: String,
-    enum: ['CEO', 'Sales', 'Manager', 'Support', 'admin'],
+    enum: ['CEO', 'Sales', 'Manager', 'Support', 'Accountant', 'Marketing', 'Viewer', 'admin', 'super_admin'],
     default: 'Sales',
+  },
+  organizationId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Organization',
+    index: true,
+    default: null,
+  },
+  permissions: [{
+    type: String,
+  }],
+  isActive: {
+    type: Boolean,
+    default: true,
+  },
+  lastLoginAt: {
+    type: Date,
+    default: null,
   },
   // Keycloak authentication fields
   keycloakId: {

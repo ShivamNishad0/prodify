@@ -4,6 +4,7 @@ const jwt = require('jsonwebtoken');
 const nodemailer = require('nodemailer');
 const crypto = require('crypto');
 const User = require('../models/User');
+const { recordAudit } = require('../utils/crmAutomation');
 const {
   createUploader,
   saveUploadedFile,
@@ -122,17 +123,36 @@ router.post('/login', async (req, res) => {
       });
     }
 
+    if (user.isActive === false) {
+      return res.status(403).json({ msg: 'Account is deactivated. Contact your organization admin.' });
+    }
+
     // Check password
     const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) {
       return res.status(400).json({ msg: 'Invalid credentials' });
     }
 
+    user.lastLoginAt = new Date();
+    await user.save();
+
+    await recordAudit({
+      organizationId: user.organizationId,
+      userId: user.id,
+      action: 'LOGIN',
+      entity: 'User',
+      entityId: user.id,
+      details: `User logged in (${user.email})`,
+      req,
+    });
+
     // Create JWT token
     const payload = {
       user: {
         id: user.id,
         role: user.role,
+        organizationId: user.organizationId || null,
+        permissions: user.permissions || [],
       },
     };
 
@@ -149,6 +169,7 @@ router.post('/login', async (req, res) => {
             name: user.name,
             email: user.email,
             role: user.role,
+            organizationId: user.organizationId || null,
             authProvider: user.authProvider || 'local'
           }
         });

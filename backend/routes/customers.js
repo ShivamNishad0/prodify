@@ -1,6 +1,7 @@
 const express = require('express');
 const auth = require('../middleware/auth');
 const Customer = require('../models/Customer');
+const { scopeToOrg, recordAudit } = require('../utils/crmAutomation');
 
 const router = express.Router();
 
@@ -8,7 +9,7 @@ const router = express.Router();
 router.get('/', auth, async (req, res) => {
   try {
     const { tags, segment, industry, companySize, region, includeDeleted } = req.query;
-    let query = includeDeleted === 'true' ? {} : { isDeleted: { $ne: true } };
+    let query = scopeToOrg(req, includeDeleted === 'true' ? {} : { isDeleted: { $ne: true } });
     if (tags) query.tags = { $in: tags.split(',') };
     if (segment) query.segment = segment;
     if (industry) query.industry = industry;
@@ -103,14 +104,15 @@ router.put('/:id', auth, async (req, res) => {
 // Soft-delete customer
 router.delete('/:id', auth, async (req, res) => {
   try {
-    const customer = await Customer.findByIdAndUpdate(
-      req.params.id,
+    const customer = await Customer.findOneAndUpdate(
+      scopeToOrg(req, { _id: req.params.id }),
       { isDeleted: true, deletedAt: new Date() },
       { new: true }
     );
     if (!customer) {
       return res.status(404).json({ msg: 'Customer not found' });
     }
+    await recordAudit({ action: 'DELETE', entity: 'Customer', entityId: customer._id, details: `Archived customer ${customer.name}`, req });
     res.json({ msg: 'Customer archived' });
   } catch (err) {
     console.error(err.message);
@@ -121,14 +123,15 @@ router.delete('/:id', auth, async (req, res) => {
 // Restore soft-deleted customer
 router.put('/:id/restore', auth, async (req, res) => {
   try {
-    const customer = await Customer.findByIdAndUpdate(
-      req.params.id,
+    const customer = await Customer.findOneAndUpdate(
+      scopeToOrg(req, { _id: req.params.id }),
       { isDeleted: false, deletedAt: null },
       { new: true }
     );
     if (!customer) {
       return res.status(404).json({ msg: 'Customer not found' });
     }
+    await recordAudit({ action: 'RESTORE', entity: 'Customer', entityId: customer._id, details: `Restored customer ${customer.name}`, req });
     res.json(customer);
   } catch (err) {
     console.error(err.message);

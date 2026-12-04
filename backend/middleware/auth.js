@@ -17,6 +17,7 @@ module.exports = function (req, res, next) {
     const decoded = jwt.verify(tokenWithoutBearer, process.env.JWT_SECRET);
 
     req.user = decoded.user;
+    req.organizationId = decoded.user.organizationId || null;
     next();
   } catch (err) {
     console.log('Auth middleware: Token verification failed:', err.message);

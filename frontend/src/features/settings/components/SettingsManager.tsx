@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState } from 'react';
-import { FiUser, FiBell, FiLock, FiGlobe, FiDatabase, FiSave } from 'react-icons/fi';
+import { FiUser, FiBell, FiLock, FiGlobe, FiDatabase, FiSave, FiBriefcase, FiUsers, FiActivity } from 'react-icons/fi';
+import { OrganizationTab, TeamInvitesTab, AuditLogsTab } from './OrganizationSettingsTab';
 
 const SettingsManager = () => {
     const [activeTab, setActiveTab] = useState('Profile');
@@ -23,6 +24,9 @@ const SettingsManager = () => {
                 <div className="flex flex-col gap-1">
                     {[
                         { id: 'Profile', icon: <FiUser /> },
+                        { id: 'Organization', icon: <FiBriefcase /> },
+                        { id: 'Team Invites', icon: <FiUsers /> },
+                        { id: 'Audit Logs', icon: <FiActivity /> },
                         { id: 'Notifications', icon: <FiBell /> },
                         { id: 'Security', icon: <FiLock /> },
                         { id: 'General', icon: <FiGlobe /> },
@@ -36,6 +40,9 @@ const SettingsManager = () => {
 
                 {/* Content Area */}
                 <div className="bg-white rounded-[15px] p-6.25 shadow-sm border border-gray-200">
+                    {activeTab === 'Organization' && <OrganizationTab />}
+                    {activeTab === 'Team Invites' && <TeamInvitesTab />}
+                    {activeTab === 'Audit Logs' && <AuditLogsTab />}
                     {activeTab === 'Profile' && (
                         <div>
                             <h3 className="mt-0 mb-6.25 text-xl font-bold text-gray-800">Public Profile</h3>

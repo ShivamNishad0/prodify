@@ -114,6 +114,7 @@ app.use('/api/tasks', require('./routes/tasks'));
 app.use('/api/documents', require('./routes/documents'));
 app.use('/api/contracts', require('./routes/contracts'));
 app.use('/api/search', require('./routes/search'));
+app.use('/api/organizations', require('./routes/organizations'));
 
 // Keycloak authentication routes (if configured)
 if (keycloakRoutes) {

@@ -1,5 +1,39 @@
 const Activity = require('../models/Activity');
 const Notification = require('../models/Notification');
+const AuditLog = require('../models/AuditLog');
+
+/**
+ * Scope a MongoDB query object to the authenticated user's organizationId (multi-tenant isolation).
+ * Legacy users without an organizationId only see legacy records without an organizationId.
+ */
+function scopeToOrg(req, query = {}) {
+  if (req && req.organizationId) {
+    return { ...query, organizationId: req.organizationId };
+  }
+  return { ...query, $or: [{ organizationId: null }, { organizationId: { $exists: false } }] };
+}
+
+/**
+ * Safely record an AuditLog entry for compliance and admin visibility.
+ */
+async function recordAudit({ organizationId = null, userId = null, action, entity, entityId = null, details = '', changes = null, req = null }) {
+  if (!action || !entity) return null;
+  try {
+    return await AuditLog.create({
+      organizationId: organizationId || req?.organizationId || null,
+      user: userId || req?.user?.id || null,
+      action,
+      entity,
+      entityId,
+      details,
+      changes,
+      ip: req ? (req.ip || req.headers['x-forwarded-for'] || '') : '',
+    });
+  } catch (err) {
+    console.warn('AuditLog warning:', err.message);
+    return null;
+  }
+}
 
 /**
  * Safely log a CRM timeline activity without failing the caller on logging errors.
@@ -40,4 +74,6 @@ async function notifyUser({ userId, message, type = 'info' }) {
 module.exports = {
   logActivity,
   notifyUser,
+  scopeToOrg,
+  recordAudit,
 };

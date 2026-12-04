@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 
 const customerSchema = new mongoose.Schema({
+  organizationId: { type: mongoose.Schema.Types.ObjectId, ref: 'Organization', index: true, default: null },
   name: { type: String, required: true },
   email: { type: String, required: true, unique: true },
   phone: { type: String },

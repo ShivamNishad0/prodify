@@ -1,0 +1,344 @@
+const express = require('express');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
+const nodemailer = require('nodemailer');
+const Organization = require('../models/Organization');
+const User = require('../models/User');
+const AuditLog = require('../models/AuditLog');
+const Invite = require('../models/Invite');
+const auth = require('../middleware/auth');
+const { authorizeRoles } = require('../middleware/roleAuth');
+const { recordAudit } = require('../utils/crmAutomation');
+
+const router = express.Router();
+
+/**
+ * @route   POST /api/organizations/register
+ * @desc    Self-serve SaaS onboarding: creates a new Organization and its initial Admin user
+ * @access  Public
+ */
+router.post('/register', async (req, res) => {
+  try {
+    const { organizationName, name, email, password, phone, gstin } = req.body;
+    if (!organizationName || !name || !email || !password) {
+      return res.status(400).json({ msg: 'organizationName, name, email, and password are required' });
+    }
+
+    const existingUser = await User.findOne({ email });
+    if (existingUser) {
+      return res.status(400).json({ msg: 'A user with this email already exists' });
+    }
+
+    const baseSlug = organizationName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)/g, '') || 'org';
+    const slug = `${baseSlug}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    const organization = await Organization.create({
+      name: organizationName,
+      slug,
+      phone: phone || '',
+      gstin: gstin || '',
+    });
+
+    const salt = await bcrypt.genSalt(10);
+    const hashedPassword = await bcrypt.hash(password, salt);
+
+    const user = await User.create({
+      name,
+      email,
+      password: hashedPassword,
+      role: 'admin',
+      organizationId: organization._id,
+      company: organizationName,
+    });
+
+    organization.owner = user._id;
+    await organization.save();
+
+    await recordAudit({
+      organizationId: organization._id,
+      userId: user._id,
+      action: 'CREATE',
+      entity: 'Organization',
+      entityId: organization._id,
+      details: `Organization "${organization.name}" registered`,
+      req,
+    });
+
+    const payload = {
+      user: {
+        id: user.id,
+        role: user.role,
+        organizationId: organization._id,
+        permissions: [],
+      },
+    };
+
+    const token = jwt.sign(payload, process.env.JWT_SECRET, {
+      expiresIn: process.env.JWT_EXPIRE || '7d',
+    });
+
+    res.status(201).json({
+      token,
+      organization,
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        organizationId: organization._id,
+      },
+    });
+  } catch (err) {
+    console.error('Organization register error:', err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+/**
+ * @route   GET /api/organizations/current
+ * @desc    Get current user's organization details
+ * @access  Private
+ */
+router.get('/current', auth, async (req, res) => {
+  try {
+    if (!req.organizationId) {
+      return res.status(404).json({ msg: 'User is not linked to an organization' });
+    }
+    const organization = await Organization.findById(req.organizationId).populate('owner', 'name email');
+    if (!organization) {
+      return res.status(404).json({ msg: 'Organization not found' });
+    }
+    res.json(organization);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+/**
+ * @route   PUT /api/organizations/current
+ * @desc    Update current organization profile & settings
+ * @access  Private (Admin / CEO)
+ */
+router.put('/current', [auth, authorizeRoles('admin', 'CEO')], async (req, res) => {
+  try {
+    if (!req.organizationId) {
+      return res.status(404).json({ msg: 'User is not linked to an organization' });
+    }
+    const allowedFields = ['name', 'logo', 'gstin', 'pan', 'phone', 'website', 'address', 'settings'];
+    const updateData = {};
+    for (const key of allowedFields) {
+      if (req.body[key] !== undefined) updateData[key] = req.body[key];
+    }
+
+    const organization = await Organization.findByIdAndUpdate(
+      req.organizationId,
+      { $set: updateData },
+      { new: true }
+    );
+    if (!organization) {
+      return res.status(404).json({ msg: 'Organization not found' });
+    }
+
+    await recordAudit({
+      organizationId: req.organizationId,
+      userId: req.user.id,
+      action: 'UPDATE',
+      entity: 'Organization',
+      entityId: organization._id,
+      details: 'Updated organization profile/settings',
+      changes: updateData,
+      req,
+    });
+
+    res.json(organization);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+/**
+ * @route   GET /api/organizations/audit-logs
+ * @desc    Get paginated audit logs for the current organization
+ * @access  Private (Admin / CEO / Manager)
+ */
+router.get('/audit-logs', [auth, authorizeRoles('admin', 'CEO', 'Manager')], async (req, res) => {
+  try {
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 25));
+    const query = req.organizationId
+      ? { organizationId: req.organizationId }
+      : { $or: [{ organizationId: null }, { organizationId: { $exists: false } }] };
+
+    if (req.query.entity) query.entity = req.query.entity;
+    if (req.query.action) query.action = req.query.action;
+
+    const [logs, total] = await Promise.all([
+      AuditLog.find(query)
+        .populate('user', 'name email role')
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit),
+      AuditLog.countDocuments(query),
+    ]);
+
+    res.json({
+      data: logs,
+      pagination: { total, page, limit, pages: Math.ceil(total / limit) },
+    });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+/**
+ * @route   GET /api/organizations/invites
+ * @desc    List team invitations for current organization
+ * @access  Private (Admin / CEO / Manager)
+ */
+router.get('/invites', [auth, authorizeRoles('admin', 'CEO', 'Manager')], async (req, res) => {
+  try {
+    if (!req.organizationId) {
+      return res.json([]);
+    }
+    const invites = await Invite.find({ organizationId: req.organizationId })
+      .populate('invitedBy', 'name email')
+      .sort({ createdAt: -1 });
+    res.json(invites);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+/**
+ * @route   POST /api/organizations/invites
+ * @desc    Invite a team member via email
+ * @access  Private (Admin / CEO / Manager)
+ */
+router.post('/invites', [auth, authorizeRoles('admin', 'CEO', 'Manager')], async (req, res) => {
+  try {
+    if (!req.organizationId) {
+      return res.status(400).json({ msg: 'You must belong to an organization to invite members' });
+    }
+    const { email, role } = req.body;
+    if (!email) {
+      return res.status(400).json({ msg: 'Email is required' });
+    }
+
+    const existingUser = await User.findOne({ email: email.toLowerCase().trim() });
+    if (existingUser) {
+      return res.status(400).json({ msg: 'A user with this email already exists' });
+    }
+
+    const token = crypto.randomBytes(24).toString('hex');
+    const invite = await Invite.create({
+      organizationId: req.organizationId,
+      email: email.toLowerCase().trim(),
+      role: role || 'Sales',
+      token,
+      invitedBy: req.user.id,
+    });
+
+    const inviteUrl = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/signup?invite=${token}`;
+
+    if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
+      try {
+        const transporter = nodemailer.createTransport({
+          host: process.env.SMTP_HOST,
+          port: Number(process.env.SMTP_PORT) || 587,
+          secure: Number(process.env.SMTP_PORT) === 465,
+          auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+        });
+        await transporter.sendMail({
+          from: process.env.SMTP_USER,
+          to: invite.email,
+          subject: 'You are invited to join Prodify CRM',
+          html: `<p>You have been invited as <b>${invite.role}</b>. Click <a href="${inviteUrl}">here</a> to accept your invitation.</p>`,
+        });
+      } catch (mailErr) {
+        console.warn('Invite email failed:', mailErr.message);
+      }
+    }
+
+    await recordAudit({
+      organizationId: req.organizationId,
+      userId: req.user.id,
+      action: 'CREATE',
+      entity: 'Invite',
+      entityId: invite._id,
+      details: `Invited ${invite.email} as ${invite.role}`,
+      req,
+    });
+
+    res.status(201).json({ invite, inviteUrl });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+/**
+ * @route   POST /api/organizations/invites/accept
+ * @desc    Accept an organization invite and create user account
+ * @access  Public
+ */
+router.post('/invites/accept', async (req, res) => {
+  try {
+    const { token, name, password } = req.body;
+    if (!token || !name || !password) {
+      return res.status(400).json({ msg: 'token, name, and password are required' });
+    }
+
+    const invite = await Invite.findOne({ token, status: 'pending' });
+    if (!invite || invite.expiresAt < new Date()) {
+      return res.status(400).json({ msg: 'Invalid or expired invitation token' });
+    }
+
+    const salt = await bcrypt.genSalt(10);
+    const hashedPassword = await bcrypt.hash(password, salt);
+
+    const user = await User.create({
+      name,
+      email: invite.email,
+      password: hashedPassword,
+      role: invite.role,
+      organizationId: invite.organizationId,
+    });
+
+    invite.status = 'accepted';
+    await invite.save();
+
+    await recordAudit({
+      organizationId: invite.organizationId,
+      userId: user._id,
+      action: 'CREATE',
+      entity: 'User',
+      entityId: user._id,
+      details: `Accepted invite for ${user.email} (${user.role})`,
+      req,
+    });
+
+    const authToken = jwt.sign(
+      { user: { id: user.id, role: user.role, organizationId: invite.organizationId, permissions: [] } },
+      process.env.JWT_SECRET,
+      { expiresIn: process.env.JWT_EXPIRE || '7d' }
+    );
+
+    res.status(201).json({
+      token: authToken,
+      user: { id: user.id, name: user.name, email: user.email, role: user.role, organizationId: invite.organizationId },
+    });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+module.exports = router;

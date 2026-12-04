@@ -2,14 +2,14 @@ const express = require('express');
 const auth = require('../middleware/auth');
 const Deal = require('../models/Deal');
 const Contract = require('../models/Contract');
-const { logActivity, notifyUser } = require('../utils/crmAutomation');
+const { logActivity, notifyUser, scopeToOrg, recordAudit } = require('../utils/crmAutomation');
 
 const router = express.Router();
 
 // Get pipeline summary
 router.get('/pipeline/summary', auth, async (req, res) => {
   try {
-    const deals = await Deal.find({ isDeleted: { $ne: true } });
+    const deals = await Deal.find(scopeToOrg(req, { isDeleted: { $ne: true } }));
     
     let totalValue = 0;
     const stageValues = {};
@@ -41,7 +41,7 @@ router.get('/pipeline/summary', auth, async (req, res) => {
 router.get('/', auth, async (req, res) => {
   try {
     const { stage, assignedTo, search, includeDeleted, page, limit } = req.query;
-    let query = includeDeleted === 'true' ? {} : { isDeleted: { $ne: true } };
+    let query = scopeToOrg(req, includeDeleted === 'true' ? {} : { isDeleted: { $ne: true } });
     if (stage) query.stage = stage;
     if (assignedTo) query.assignedTo = assignedTo;
     if (search) query.title = { $regex: search, $options: 'i' };
@@ -88,9 +88,10 @@ router.get('/:id', auth, async (req, res) => {
 // Create deal
 router.post('/', auth, async (req, res) => {
   try {
-    const dealData = req.body;
+    const dealData = { ...req.body, organizationId: req.organizationId || null };
     const deal = new Deal(dealData);
     await deal.save();
+    await recordAudit({ action: 'CREATE', entity: 'Deal', entityId: deal._id, details: `Created deal "${deal.title}"`, req });
 
     if (deal.customer) {
       await logActivity({

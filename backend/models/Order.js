@@ -17,6 +17,7 @@ const orderItemSchema = new mongoose.Schema({
 });
 
 const orderSchema = new mongoose.Schema({
+  organizationId: { type: mongoose.Schema.Types.ObjectId, ref: 'Organization', index: true, default: null },
   customer: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Customer',
