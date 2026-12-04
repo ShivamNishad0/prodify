@@ -22,6 +22,7 @@ const dealSchema = new mongoose.Schema({
   }],
   notes: { type: String },
   lostReason: { type: String },
+  customFields: { type: mongoose.Schema.Types.Mixed, default: {} },
   isDeleted: { type: Boolean, default: false },
   deletedAt: { type: Date, default: null }
 }, { timestamps: true });

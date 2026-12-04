@@ -19,7 +19,8 @@ const leadSchema = new mongoose.Schema({
   score: { type: Number, min: 0, max: 100, default: 0 },
   assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   notes: { type: String },
-  convertedToCustomer: { type: mongoose.Schema.Types.ObjectId, ref: 'Customer' }
+  convertedToCustomer: { type: mongoose.Schema.Types.ObjectId, ref: 'Customer' },
+  customFields: { type: mongoose.Schema.Types.Mixed, default: {} }
 }, { timestamps: true });
 
 module.exports = mongoose.model('Lead', leadSchema);

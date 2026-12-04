@@ -121,6 +121,8 @@ app.use('/api/payments', require('./routes/payments'));
 app.use('/api/workflows', require('./routes/workflows'));
 app.use('/api/webhooks', require('./routes/webhooks'));
 app.use('/api/kb', require('./routes/kb'));
+app.use('/api/custom-fields', require('./routes/customFields'));
+app.use('/api/ai', require('./routes/ai'));
 
 // Keycloak authentication routes (if configured)
 if (keycloakRoutes) {

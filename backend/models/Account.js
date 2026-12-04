@@ -20,6 +20,7 @@ const accountSchema = new mongoose.Schema({
   owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   healthScore: { type: Number, min: 0, max: 100, default: 80 },
   notes: { type: String, default: '' },
+  customFields: { type: mongoose.Schema.Types.Mixed, default: {} },
   isDeleted: { type: Boolean, default: false },
   deletedAt: { type: Date, default: null },
 }, { timestamps: true });

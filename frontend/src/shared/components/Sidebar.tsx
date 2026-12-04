@@ -33,6 +33,8 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen }) => {
             { name: "About", icon: <FaInfoCircle />, path: "/about" },
             { name: "Support", icon: <FaQuestionCircle />, path: "/support" },
             { name: "Settings", icon: <FaCog />, path: "/settings" },
+            { name: "AI Assistant", icon: <SiMarko />, path: "/ai" },
+            { name: "Help Center", icon: <FaListAlt />, path: "/kb" },
         ];
 
         if (role === 'CEO') {

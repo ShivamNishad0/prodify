@@ -28,6 +28,7 @@ const customerSchema = new mongoose.Schema({
   annualRevenue: { type: Number },
   region: { type: String },
   source: { type: String },
+  customFields: { type: mongoose.Schema.Types.Mixed, default: {} },
   isDeleted: { type: Boolean, default: false },
   deletedAt: { type: Date, default: null },
 }, { timestamps: true });
