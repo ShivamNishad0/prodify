@@ -27,13 +27,16 @@ A comprehensive, full-stack Customer Relationship Management (CRM) system built 
 ## ✨ Features
 
 ### Core Functionality
-- **👤 User Authentication & RBAC** - Secure JWT-based authentication with granular Role-Based Access Control (CEO, Sales, Manager, Support, Admin)
-- **👥 Customer Management** - Complete CRUD operations for customer information, contact details, and status tracking
-- **📄 Document Management (New)** - Integrated system to handle file uploads (PDF, Images, Word) for customers, deals, and contracts with in-browser preview
-- **🤝 Contracts Module (New)** - Dedicated tracking for business agreements, linked to customers and sales pipeline
-- **📊 Sales Pipeline** - Drag-and-drop Kanban board for managing deals across different stages
-- **📈 Analytics & Reporting** - Interactive charts and dashboards for data-driven insights
-- **🔐 Admin Panel** - Administrative controls, user management, and system-wide settings
+- **🏢 Multi-Tenant Organizations & RBAC** - Organization onboarding (`/api/organizations/register`), team email invitations, granular role & permission control, and `AuditLog` tracking
+- **👤 User Authentication** - Secure JWT-based authentication (with optional Keycloak SSO), password reset, and profile/avatar management
+- **🏭 Accounts & Contacts** - B2B Company (`Account`) hierarchy linked to Contacts (`Customer`), Deals, and Contracts with health scores and soft-delete/restore
+- **🎯 Lead Management & Auto-Scoring** - Automated 0–100 lead scoring, assignment notifications, and 1-click conversion to Account + Customer + Deal
+- **📊 Sales Pipeline & Forecasting** - Drag-and-drop Kanban board with weighted sales forecasting and `closed_won` auto-contract creation
+- **🧾 Quotations, Orders & GST Billing** - GST-ready (`CGST/SGST/IGST`) quotations with PDF export, 1-click convert-to-order, stock deduction/restoration, auto-invoicing, and full/partial payment tracking
+- **📄 Document Management** - Cloud-backed file uploads via **Cloudinary** (with local `uploads/` fallback) for avatars, product photos, contracts, and documents
+- **🤖 AI Sales Assistant & Custom Fields** - AI email drafting (`GEMINI_API_KEY` or built-in templates), Next-Best-Action advisor, natural-language CRM search, and per-org custom fields
+- **⚡ Workflows, Webhooks & Help Center** - Trigger-based workflow rules, scheduled overdue/expiry checks, HMAC-signed outbound webhooks, and a public/internal Knowledge Base (`/kb`)
+- **🔍 Global Search & Analytics** - Unified topbar search across all CRM entities, role-specific dashboards, and authenticated CSV/PDF exports
 
 ### Additional Features
 - **🎯 Lead Management** - Track, score, and convert leads to customers
@@ -55,19 +58,22 @@ A comprehensive, full-stack Customer Relationship Management (CRM) system built 
 ### Frontend
 | Technology | Purpose |
 |------------|---------|
-| **Next.js 15 (App Dir)** | Modern React framework with server/client components |
+| **Next.js 16 (App Router)** | Modern React framework with server/client components |
+| **Tailwind CSS & Framer Motion** | Responsive styling and smooth animations |
 | **Dnd-kit** | Modular drag-and-drop toolkit for the Sales Pipeline |
 | **React Icons** | Icon library for a modern, sleek interface |
-| **Axios** | HTTP client for reliable API communication |
+| **Axios** | HTTP client with authenticated blob download support |
 | **Chart.js** | Visual data representation for analytics |
 
 ### Backend
 | Technology | Purpose |
 |------------|---------|
-| **Node.js & Express.js** | Robust server-side framework |
-| **MongoDB & Mongoose** | NoSQL database with structured schema modeling |
-| **Multer** | Middleware for handling multipart/form-data for file uploads |
-| **JWT** | Secure token-based authentication and role enforcement |
+| **Node.js & Express 5** | Robust server-side framework |
+| **MongoDB & Mongoose** | NoSQL database with multi-tenant schema modeling |
+| **Cloudinary & Multer** | Cloud media/document storage with local disk fallback |
+| **Helmet & Rate Limit** | Security headers and brute-force protection |
+| **PDFKit & Nodemailer** | Server-side Invoice/Quotation PDFs and SMTP emails |
+| **JWT & Keycloak** | Secure token-based authentication and optional SSO |
 
 ---
 
@@ -216,7 +222,15 @@ EMAIL_USER=your_email@gmail.com
 EMAIL_PASS=your_app_password
 
 # CORS Origins
-CORS_ORIGINS=http://localhost:5173,http://localhost:5174
+CORS_ORIGINS=http://localhost:3000,http://localhost:3001,http://localhost:5174
+
+# Cloudinary (Optional - falls back to local uploads/ if unset)
+CLOUDINARY_CLOUD_NAME=your_cloud_name
+CLOUDINARY_API_KEY=your_api_key
+CLOUDINARY_API_SECRET=your_api_secret
+
+# AI Assistant (Optional - falls back to built-in templates if unset)
+GEMINI_API_KEY=your_gemini_api_key
 ```
 
 ---
@@ -305,13 +319,27 @@ The application will be available at `http://localhost:5000`
 | GET | `/api/documents/:relatedId` | Get all documents for a specific entity |
 | DELETE | `/api/documents/:id` | Delete a document |
 
-### Contract Management
+### Contract & Commercial Management
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/contracts` | List all contracts |
-| POST | `/api/contracts` | Create a new contract |
-| GET | `/api/contracts/:id` | Get contract details |
-| PUT | `/api/contracts/:id` | Update contract status/info |
+| GET / POST | `/api/accounts` | Manage B2B company accounts & health scores |
+| GET / POST | `/api/quotations` | Create GST-ready quotations & export PDFs |
+| POST | `/api/quotations/:id/convert-to-order` | Convert quotation to Sales Order & GST Invoice |
+| GET / POST | `/api/payments` | Record full/partial invoice payments & refunds |
+| GET / POST | `/api/contracts` | List and create contracts |
+
+### SaaS, Automation & AI
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/organizations/register` | Onboard a new organization & admin user |
+| GET / POST | `/api/organizations/invites` | Send & manage team email invitations |
+| GET | `/api/organizations/audit-logs` | View paginated organization audit logs |
+| GET | `/api/search?q=` | Global search across all CRM entities |
+| GET / POST | `/api/workflows` | Manage workflow rules & run scheduled checks |
+| GET / POST | `/api/webhooks` | Manage HMAC-signed outbound webhooks |
+| GET / POST | `/api/kb` | Knowledge Base & Help Center articles |
+| GET / POST | `/api/custom-fields` | Define custom fields per CRM entity |
+| POST | `/api/ai/draft-email`, `/api/ai/next-best-action` | AI email drafting & deal recommendations |
 
 ---
 
