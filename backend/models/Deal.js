@@ -5,6 +5,7 @@ const dealSchema = new mongoose.Schema({
   title: { type: String, required: true },
   value: { type: Number, default: 0 },
   customer: { type: mongoose.Schema.Types.ObjectId, ref: 'Customer' },
+  account: { type: mongoose.Schema.Types.ObjectId, ref: 'Account', default: null },
   lead: { type: mongoose.Schema.Types.ObjectId, ref: 'Lead' },
   stage: { 
     type: String, 

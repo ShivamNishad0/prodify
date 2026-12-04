@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { FaHome, FaBox, FaListAlt, FaShoppingCart, FaUsers, FaChartLine, FaCog, FaQuestionCircle, FaInfoCircle, FaUserShield, FaTasks, FaDollarSign, FaChartPie, FaEnvelope } from "react-icons/fa";
+import { FaHome, FaBox, FaListAlt, FaShoppingCart, FaUsers, FaChartLine, FaCog, FaQuestionCircle, FaInfoCircle, FaUserShield, FaTasks, FaDollarSign, FaChartPie, FaEnvelope, FaBuilding } from "react-icons/fa";
 import { SiMarko } from "react-icons/si";
 import { useAuth } from '@/providers/AuthProvider';
 import { getBackendAssetUrl } from '@/core/api/client';
@@ -41,6 +41,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen }) => {
                 { name: "Analytics", icon: <FaChartLine />, path: "/analytics" },
                 { name: "Reports", icon: <FaChartLine />, path: "/reports" },
                 { name: "Customers", icon: <FaUsers />, path: "/customers" },
+                { name: "Accounts", icon: <FaBuilding />, path: "/accounts" },
                 { name: "Contracts", icon: <FaListAlt />, path: "/contracts" },
             ];
         }
@@ -49,7 +50,9 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen }) => {
             return [
                 ...commonItems,
                 { name: "Leads", icon: <FaUsers />, path: "/leads" },
+                { name: "Accounts", icon: <FaBuilding />, path: "/accounts" },
                 { name: "Pipeline", icon: <FaChartLine />, path: "/pipeline" },
+                { name: "Quotations", icon: <FaDollarSign />, path: "/quotations" },
                 { name: "Contracts", icon: <FaListAlt />, path: "/contracts" },
                 { name: "Tasks", icon: <FaTasks />, path: "/tasks" },
             ];
@@ -71,12 +74,18 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen }) => {
                 ...commonItems,
                 { name: "Tickets", icon: <FaQuestionCircle />, path: "/tickets" },
                 { name: "Customers", icon: <FaUsers />, path: "/customers" },
+                { name: "Accounts", icon: <FaBuilding />, path: "/accounts" },
                 { name: "Contracts", icon: <FaListAlt />, path: "/contracts" },
             ];
         }
 
         if (role === 'admin') {
-            return [...commonItems, { name: "Admin Panel", icon: <FaUserShield />, path: "/admin" }];
+            return [
+                ...commonItems,
+                { name: "Accounts", icon: <FaBuilding />, path: "/accounts" },
+                { name: "Quotations", icon: <FaDollarSign />, path: "/quotations" },
+                { name: "Admin Panel", icon: <FaUserShield />, path: "/admin" },
+            ];
         }
 
         return commonItems;

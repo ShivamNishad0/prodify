@@ -12,6 +12,7 @@ router.get('/pipeline/summary', auth, async (req, res) => {
     const deals = await Deal.find(scopeToOrg(req, { isDeleted: { $ne: true } }));
     
     let totalValue = 0;
+    let weightedForecast = 0;
     const stageValues = {};
     const winCount = deals.filter(d => d.stage === 'closed_won').length;
     const closedCount = deals.filter(d => ['closed_won', 'closed_lost'].includes(d.stage)).length;
@@ -20,12 +21,18 @@ router.get('/pipeline/summary', auth, async (req, res) => {
     const avgDealSize = winCount > 0 ? totalWonValue / winCount : 0;
 
     deals.forEach(deal => {
-        totalValue += deal.value || 0;
-        stageValues[deal.stage] = (stageValues[deal.stage] || 0) + (deal.value || 0);
+        const val = deal.value || 0;
+        totalValue += val;
+        stageValues[deal.stage] = (stageValues[deal.stage] || 0) + val;
+        if (!['closed_won', 'closed_lost'].includes(deal.stage)) {
+          weightedForecast += val * ((deal.probability ?? 10) / 100);
+        }
     });
 
     res.json({
         totalValue,
+        weightedForecast: Math.round(weightedForecast),
+        totalWonValue,
         stageValues,
         winRate,
         avgDealSize,

@@ -1,0 +1,51 @@
+const mongoose = require('mongoose');
+
+const quotationItemSchema = new mongoose.Schema({
+  product: { type: mongoose.Schema.Types.ObjectId, ref: 'Product', default: null },
+  description: { type: String, required: true },
+  qty: { type: Number, required: true, min: 1 },
+  unitPrice: { type: Number, required: true, min: 0 },
+  taxRate: { type: Number, default: 18 },
+  total: { type: Number, required: true },
+});
+
+const quotationSchema = new mongoose.Schema({
+  organizationId: { type: mongoose.Schema.Types.ObjectId, ref: 'Organization', index: true, default: null },
+  quotationNumber: { type: String, unique: true },
+  customer: { type: mongoose.Schema.Types.ObjectId, ref: 'Customer', required: true },
+  account: { type: mongoose.Schema.Types.ObjectId, ref: 'Account', default: null },
+  deal: { type: mongoose.Schema.Types.ObjectId, ref: 'Deal', default: null },
+  items: [quotationItemSchema],
+  subtotal: { type: Number, default: 0 },
+  taxType: { type: String, enum: ['cgst_sgst', 'igst', 'none'], default: 'cgst_sgst' },
+  cgst: { type: Number, default: 0 },
+  sgst: { type: Number, default: 0 },
+  igst: { type: Number, default: 0 },
+  taxAmount: { type: Number, default: 0 },
+  discount: { type: Number, default: 0 },
+  shipping: { type: Number, default: 0 },
+  totalAmount: { type: Number, default: 0 },
+  status: {
+    type: String,
+    enum: ['draft', 'sent', 'viewed', 'accepted', 'rejected', 'expired'],
+    default: 'draft',
+  },
+  validUntil: { type: Date },
+  terms: { type: String, default: '' },
+  notes: { type: String, default: '' },
+  convertedOrder: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', default: null },
+  isDeleted: { type: Boolean, default: false },
+  deletedAt: { type: Date, default: null },
+}, { timestamps: true });
+
+quotationSchema.pre('save', async function () {
+  if (this.isNew && !this.quotationNumber) {
+    const Quotation = mongoose.model('Quotation');
+    const year = new Date().getFullYear();
+    const prefix = `QT-${year}-`;
+    const count = await Quotation.countDocuments({ quotationNumber: new RegExp('^' + prefix) });
+    this.quotationNumber = prefix + String(count + 1).padStart(4, '0');
+  }
+});
+
+module.exports = mongoose.model('Quotation', quotationSchema);

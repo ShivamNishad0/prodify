@@ -115,6 +115,12 @@ app.use('/api/documents', require('./routes/documents'));
 app.use('/api/contracts', require('./routes/contracts'));
 app.use('/api/search', require('./routes/search'));
 app.use('/api/organizations', require('./routes/organizations'));
+app.use('/api/accounts', require('./routes/accounts'));
+app.use('/api/quotations', require('./routes/quotations'));
+app.use('/api/payments', require('./routes/payments'));
+app.use('/api/workflows', require('./routes/workflows'));
+app.use('/api/webhooks', require('./routes/webhooks'));
+app.use('/api/kb', require('./routes/kb'));
 
 // Keycloak authentication routes (if configured)
 if (keycloakRoutes) {

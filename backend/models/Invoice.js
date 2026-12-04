@@ -12,13 +12,19 @@ const invoiceSchema = new mongoose.Schema({
     total: Number
   }],
   subtotal: { type: Number, default: 0 },
+  taxType: { type: String, enum: ['cgst_sgst', 'igst', 'none'], default: 'none' },
   taxRate: { type: Number, default: 0 },
+  cgst: { type: Number, default: 0 },
+  sgst: { type: Number, default: 0 },
+  igst: { type: Number, default: 0 },
   taxAmount: { type: Number, default: 0 },
   discount: { type: Number, default: 0 },
   totalAmount: { type: Number, default: 0 },
+  paidAmount: { type: Number, default: 0 },
+  balanceDue: { type: Number, default: 0 },
   status: { 
     type: String, 
-    enum: ['draft','sent','paid','overdue','cancelled'],
+    enum: ['draft','sent','partially_paid','paid','overdue','cancelled'],
     default: 'draft'
   },
   dueDate: { type: Date },

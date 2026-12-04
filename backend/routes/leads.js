@@ -2,8 +2,30 @@ const express = require('express');
 const auth = require('../middleware/auth');
 const Lead = require('../models/Lead');
 const Customer = require('../models/Customer');
+const Account = require('../models/Account');
 const Deal = require('../models/Deal');
-const { logActivity, notifyUser } = require('../utils/crmAutomation');
+const { logActivity, notifyUser, scopeToOrg, recordAudit } = require('../utils/crmAutomation');
+
+const FREE_EMAIL_DOMAINS = new Set(['gmail.com', 'yahoo.com', 'hotmail.com', 'outlook.com', 'icloud.com']);
+
+/**
+ * Compute lead score (0-100) from email domain, company info, source, and status.
+ */
+function calculateLeadScore({ email, company, phone, source, status }) {
+  let score = 10;
+  const domain = String(email || '').split('@')[1]?.toLowerCase();
+  if (domain && !FREE_EMAIL_DOMAINS.has(domain)) score += 15;
+  if (company) score += 10;
+  if (phone) score += 5;
+
+  const sourceBonus = { referral: 25, website: 15, social_media: 10, email_campaign: 10, cold_call: 5, other: 0 };
+  score += sourceBonus[source] || 0;
+
+  const statusBonus = { qualified: 30, contacted: 15, converted: 30, new: 5, unqualified: -10 };
+  score += statusBonus[status] || 0;
+
+  return Math.max(0, Math.min(100, score));
+}
 
 const router = express.Router();
 
@@ -58,8 +80,13 @@ router.get('/:id', auth, async (req, res) => {
 router.post('/', auth, async (req, res) => {
   try {
     const { name, email, phone, company, source, status, score, assignedTo, notes } = req.body;
+    const computedScore = score !== undefined && score !== null && score !== ''
+      ? Number(score)
+      : calculateLeadScore({ email, company, phone, source, status });
+
     const lead = new Lead({
-      name, email, phone, company, source, status, score, assignedTo, notes
+      organizationId: req.organizationId || null,
+      name, email, phone, company, source, status, score: computedScore, assignedTo, notes
     });
     await lead.save();
 
@@ -82,9 +109,13 @@ router.post('/', auth, async (req, res) => {
 router.put('/:id', auth, async (req, res) => {
   try {
     const { name, email, phone, company, source, status, score, assignedTo, notes } = req.body;
+    const computedScore = score !== undefined && score !== null && score !== ''
+      ? Number(score)
+      : calculateLeadScore({ email, company, phone, source, status });
+
     const lead = await Lead.findByIdAndUpdate(
       req.params.id,
-      { name, email, phone, company, source, status, score, assignedTo, notes, updatedAt: Date.now() },
+      { name, email, phone, company, source, status, score: computedScore, assignedTo, notes, updatedAt: Date.now() },
       { new: true }
     );
     if (!lead) {
@@ -122,10 +153,26 @@ router.post('/:id/convert', auth, async (req, res) => {
       return res.status(400).json({ msg: 'Lead is already converted' });
     }
 
+    // Auto-create or link Account when lead has a company name
+    let account = null;
+    if (lead.company) {
+      account = await Account.findOne(scopeToOrg(req, { name: new RegExp(`^${lead.company.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'), isDeleted: { $ne: true } }));
+      if (!account) {
+        account = await Account.create({
+          organizationId: req.organizationId || null,
+          name: lead.company,
+          phone: lead.phone || '',
+          owner: lead.assignedTo || req.user?.id,
+        });
+      }
+    }
+
     // Reuse existing customer if email already exists
     let customer = await Customer.findOne({ email: lead.email });
     if (!customer) {
       customer = new Customer({
+        organizationId: req.organizationId || null,
+        account: account ? account._id : null,
         name: lead.name,
         email: lead.email,
         phone: lead.phone || '',
@@ -133,6 +180,9 @@ router.post('/:id/convert', auth, async (req, res) => {
         tags: lead.company ? [lead.company] : [],
         status: 'active'
       });
+      await customer.save();
+    } else if (account && !customer.account) {
+      customer.account = account._id;
       await customer.save();
     }
 
@@ -144,14 +194,18 @@ router.post('/:id/convert', auth, async (req, res) => {
     let deal = null;
     if (req.body?.createDeal) {
       deal = await Deal.create({
+        organizationId: req.organizationId || null,
         title: req.body.dealTitle || `${lead.company || lead.name} - Opportunity`,
         value: Number(req.body.dealValue) || 0,
         customer: customer._id,
+        account: account ? account._id : null,
         lead: lead._id,
         assignedTo: lead.assignedTo || req.user?.id,
-        stage: 'lead',
+        stage: 'prospecting',
       });
     }
+
+    await recordAudit({ action: 'UPDATE', entity: 'Lead', entityId: lead._id, details: `Converted lead "${lead.name}"`, req });
 
     await logActivity({
       type: 'lead_converted',
