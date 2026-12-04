@@ -51,15 +51,55 @@ apiClient.interceptors.request.use(
     }
 );
 
+let refreshPromise: Promise<string | null> | null = null;
+
+async function refreshAccessToken(): Promise<string | null> {
+    if (typeof window === 'undefined') return null;
+    const refreshToken = localStorage.getItem('refreshToken');
+    if (!refreshToken) return null;
+
+    if (!refreshPromise) {
+        refreshPromise = axios
+            .post(`${API_URL}/auth/refresh`, { refreshToken })
+            .then((res) => {
+                const { token: newToken, refreshToken: newRefreshToken } = res.data;
+                localStorage.setItem('token', newToken);
+                if (newRefreshToken) {
+                    localStorage.setItem('refreshToken', newRefreshToken);
+                }
+                return newToken as string;
+            })
+            .catch(() => {
+                localStorage.removeItem('token');
+                localStorage.removeItem('refreshToken');
+                return null;
+            })
+            .finally(() => {
+                refreshPromise = null;
+            });
+    }
+
+    return refreshPromise;
+}
+
 // Response interceptor for API calls
 apiClient.interceptors.response.use(
     (response) => response,
     async (error) => {
-        if (error.response?.status === 401) {
-            // Handle unauthorized error (e.g., redirect to login or refresh token)
-            if (typeof window !== 'undefined') {
-                localStorage.removeItem('token');
-                // window.location.href = '/login';
+        const originalRequest = error.config;
+        if (
+            error.response?.status === 401 &&
+            originalRequest &&
+            !originalRequest._retry &&
+            !String(originalRequest.url || '').includes('/auth/refresh') &&
+            !String(originalRequest.url || '').includes('/auth/login')
+        ) {
+            originalRequest._retry = true;
+            const newToken = await refreshAccessToken();
+            if (newToken) {
+                originalRequest.headers = originalRequest.headers || {};
+                originalRequest.headers.Authorization = `Bearer ${newToken}`;
+                return apiClient(originalRequest);
             }
         }
         return Promise.reject(error);

@@ -1,5 +1,6 @@
 const express = require('express');
 const auth = require('../middleware/auth');
+const { authorizePermissions } = require('../middleware/roleAuth');
 const Payment = require('../models/Payment');
 const Invoice = require('../models/Invoice');
 const { scopeToOrg, logActivity, notifyUser, recordAudit } = require('../utils/crmAutomation');
@@ -32,7 +33,7 @@ async function syncInvoicePaymentState(invoiceId) {
 }
 
 // Get payments
-router.get('/', auth, async (req, res) => {
+router.get('/', [auth, authorizePermissions('payments.read')], async (req, res) => {
   try {
     const { invoice, customer } = req.query;
     const query = scopeToOrg(req, {});
@@ -52,7 +53,7 @@ router.get('/', auth, async (req, res) => {
 });
 
 // Record payment (full or partial) against an invoice
-router.post('/', auth, async (req, res) => {
+router.post('/', [auth, authorizePermissions('payments.create')], async (req, res) => {
   try {
     const { invoice: invoiceId, amount, method, referenceId, notes } = req.body;
     if (!invoiceId || !amount || Number(amount) <= 0) {
@@ -97,7 +98,7 @@ router.post('/', auth, async (req, res) => {
 });
 
 // Refund a payment
-router.post('/:id/refund', auth, async (req, res) => {
+router.post('/:id/refund', [auth, authorizePermissions('payments.update')], async (req, res) => {
   try {
     const payment = await Payment.findOne(scopeToOrg(req, { _id: req.params.id }));
     if (!payment) return res.status(404).json({ msg: 'Payment not found' });

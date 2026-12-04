@@ -2,6 +2,7 @@ const express = require('express');
 const auth = require('../middleware/auth');
 const EmailTemplate = require('../models/EmailTemplate');
 const nodemailer = require('nodemailer');
+const { scopeToOrg, sanitizeTenantBody } = require('../utils/crmAutomation');
 
 const router = express.Router();
 
@@ -19,7 +20,7 @@ const transporter = nodemailer.createTransport({
 // Get all templates
 router.get('/', auth, async (req, res) => {
   try {
-    const templates = await EmailTemplate.find().populate('createdBy', 'name').sort({ createdAt: -1 });
+    const templates = await EmailTemplate.find(scopeToOrg(req, {})).populate('createdBy', 'name').sort({ createdAt: -1 });
     res.json(templates);
   } catch (err) {
     console.error(err.message);
@@ -32,6 +33,7 @@ router.post('/', auth, async (req, res) => {
   try {
     const { name, subject, body, variables, category } = req.body;
     const template = new EmailTemplate({
+      organizationId: req.organizationId || null,
       name, subject, body, variables, category,
       createdBy: req.user ? req.user.id : null
     });
@@ -46,8 +48,8 @@ router.post('/', auth, async (req, res) => {
 // Update template
 router.put('/:id', auth, async (req, res) => {
   try {
-    const updates = req.body;
-    const template = await EmailTemplate.findByIdAndUpdate(req.params.id, updates, { new: true });
+    const updates = sanitizeTenantBody(req.body);
+    const template = await EmailTemplate.findOneAndUpdate(scopeToOrg(req, { _id: req.params.id }), updates, { new: true });
     if (!template) return res.status(404).json({ msg: 'Template not found' });
     res.json(template);
   } catch (err) {
@@ -59,7 +61,7 @@ router.put('/:id', auth, async (req, res) => {
 // Delete template
 router.delete('/:id', auth, async (req, res) => {
   try {
-    const template = await EmailTemplate.findByIdAndDelete(req.params.id);
+    const template = await EmailTemplate.findOneAndDelete(scopeToOrg(req, { _id: req.params.id }));
     if (!template) return res.status(404).json({ msg: 'Template not found' });
     res.json({ msg: 'Template deleted' });
   } catch (err) {
@@ -72,7 +74,7 @@ router.delete('/:id', auth, async (req, res) => {
 router.post('/send', auth, async (req, res) => {
   try {
     const { templateId, to, context } = req.body; // context is an object mapping variables to values
-    const template = await EmailTemplate.findById(templateId);
+    const template = await EmailTemplate.findOne(scopeToOrg(req, { _id: templateId }));
     if (!template) return res.status(404).json({ msg: 'Template not found' });
 
     let finalHtml = template.body;

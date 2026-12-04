@@ -2,6 +2,7 @@ const express = require('express');
 const path = require('path');
 const Document = require('../models/Document');
 const auth = require('../middleware/auth');
+const { scopeToOrg } = require('../utils/crmAutomation');
 const {
   createUploader,
   saveUploadedFile,
@@ -43,6 +44,7 @@ router.post('/upload', [auth, upload.single('file')], async (req, res) => {
     const fileUrl = await saveUploadedFile(req.file, 'documents', 'auto');
 
     const newDocument = new Document({
+      organizationId: req.organizationId || null,
       name: name || req.file.originalname,
       fileUrl,
       fileType: path.extname(req.file.originalname).substring(1),
@@ -67,7 +69,7 @@ router.post('/upload', [auth, upload.single('file')], async (req, res) => {
  */
 router.get('/:relatedId', auth, async (req, res) => {
   try {
-    const documents = await Document.find({ relatedId: req.params.relatedId })
+    const documents = await Document.find(scopeToOrg(req, { relatedId: req.params.relatedId }))
       .populate('uploadedBy', 'name email')
       .sort({ createdAt: -1 });
     res.json(documents);
@@ -84,21 +86,16 @@ router.get('/:relatedId', auth, async (req, res) => {
  */
 router.delete('/:id', auth, async (req, res) => {
   try {
-    const document = await Document.findById(req.params.id);
+    const document = await Document.findOne(scopeToOrg(req, { _id: req.params.id }));
 
     if (!document) {
       return res.status(404).json({ msg: 'Document not found' });
     }
 
-    // Optional: Only allow uploader or admin to delete
-    // if (document.uploadedBy.toString() !== req.user.id && req.user.role !== 'admin') {
-    //   return res.status(401).json({ msg: 'User not authorized' });
-    // }
-
     // Delete file from Cloudinary or disk
     await deleteUploadedFile(document.fileUrl);
 
-    await Document.findByIdAndDelete(req.params.id);
+    await Document.findOneAndDelete(scopeToOrg(req, { _id: req.params.id }));
 
     res.json({ msg: 'Document removed' });
   } catch (err) {

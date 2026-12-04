@@ -1,6 +1,10 @@
 const express = require('express');
 const Contract = require('../models/Contract');
+const Customer = require('../models/Customer');
+const Deal = require('../models/Deal');
 const auth = require('../middleware/auth');
+const { authorizePermissions } = require('../middleware/roleAuth');
+const { scopeToOrg, sanitizeTenantBody, assertSameTenant } = require('../utils/crmAutomation');
 
 const router = express.Router();
 
@@ -9,9 +13,9 @@ const router = express.Router();
  * @desc    Get all contracts
  * @access  Private
  */
-router.get('/', auth, async (req, res) => {
+router.get('/', [auth, authorizePermissions('contracts.read')], async (req, res) => {
   try {
-    const query = req.query.includeDeleted === 'true' ? {} : { isDeleted: { $ne: true } };
+    const query = scopeToOrg(req, req.query.includeDeleted === 'true' ? {} : { isDeleted: { $ne: true } });
     const contracts = await Contract.find(query)
       .populate('customer', 'name email')
       .populate('deal', 'title')
@@ -28,13 +32,21 @@ router.get('/', auth, async (req, res) => {
  * @desc    Create a contract
  * @access  Private
  */
-router.post('/', auth, async (req, res) => {
+router.post('/', [auth, authorizePermissions('contracts.create')], async (req, res) => {
   try {
-    const newContract = new Contract(req.body);
+    const cleanBody = sanitizeTenantBody(req.body);
+    if (cleanBody.customer) await assertSameTenant(req, Customer, cleanBody.customer, 'Customer');
+    if (cleanBody.deal) await assertSameTenant(req, Deal, cleanBody.deal, 'Deal');
+
+    const newContract = new Contract({
+      ...cleanBody,
+      organizationId: req.organizationId || null,
+    });
     const contract = await newContract.save();
     res.json(contract);
   } catch (err) {
     console.error(err.message);
+    if (err.status) return res.status(err.status).json({ msg: err.message });
     res.status(500).send('Server error');
   }
 });
@@ -44,9 +56,9 @@ router.post('/', auth, async (req, res) => {
  * @desc    Get contract by ID
  * @access  Private
  */
-router.get('/:id', auth, async (req, res) => {
+router.get('/:id', [auth, authorizePermissions('contracts.read')], async (req, res) => {
   try {
-    const contract = await Contract.findById(req.params.id)
+    const contract = await Contract.findOne(scopeToOrg(req, { _id: req.params.id }))
       .populate('customer', 'name email')
       .populate('deal', 'title');
     
@@ -63,11 +75,11 @@ router.get('/:id', auth, async (req, res) => {
  * @desc    Update a contract
  * @access  Private
  */
-router.put('/:id', auth, async (req, res) => {
+router.put('/:id', [auth, authorizePermissions('contracts.update')], async (req, res) => {
   try {
-    const contract = await Contract.findByIdAndUpdate(
-      req.params.id, 
-      { $set: req.body }, 
+    const contract = await Contract.findOneAndUpdate(
+      scopeToOrg(req, { _id: req.params.id }),
+      { $set: sanitizeTenantBody(req.body) },
       { new: true }
     );
     res.json(contract);
@@ -82,10 +94,10 @@ router.put('/:id', auth, async (req, res) => {
  * @desc    Delete a contract
  * @access  Private
  */
-router.delete('/:id', auth, async (req, res) => {
+router.delete('/:id', [auth, authorizePermissions('contracts.delete')], async (req, res) => {
   try {
-    const contract = await Contract.findByIdAndUpdate(
-      req.params.id,
+    const contract = await Contract.findOneAndUpdate(
+      scopeToOrg(req, { _id: req.params.id }),
       { isDeleted: true, deletedAt: new Date() },
       { new: true }
     );
@@ -97,10 +109,10 @@ router.delete('/:id', auth, async (req, res) => {
   }
 });
 
-router.put('/:id/restore', auth, async (req, res) => {
+router.put('/:id/restore', [auth, authorizePermissions('contracts.update')], async (req, res) => {
   try {
-    const contract = await Contract.findByIdAndUpdate(
-      req.params.id,
+    const contract = await Contract.findOneAndUpdate(
+      scopeToOrg(req, { _id: req.params.id }),
       { isDeleted: false, deletedAt: null },
       { new: true }
     );

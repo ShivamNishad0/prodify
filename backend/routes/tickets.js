@@ -1,14 +1,17 @@
 const express = require('express');
 const auth = require('../middleware/auth');
+const { authorizePermissions } = require('../middleware/roleAuth');
 const Ticket = require('../models/Ticket');
+const Customer = require('../models/Customer');
+const { scopeToOrg, sanitizeTenantBody, assertSameTenant } = require('../utils/crmAutomation');
 
 const router = express.Router();
 
 // Get all
-router.get('/', auth, async (req, res) => {
+router.get('/', [auth, authorizePermissions('tickets.read')], async (req, res) => {
   try {
     const { status, priority, customer } = req.query;
-    let query = {};
+    let query = scopeToOrg(req, {});
     if (status) query.status = status;
     if (priority) query.priority = priority;
     if (customer) query.customer = customer;
@@ -25,9 +28,9 @@ router.get('/', auth, async (req, res) => {
 });
 
 // Get single
-router.get('/:id', auth, async (req, res) => {
+router.get('/:id', [auth, authorizePermissions('tickets.read')], async (req, res) => {
   try {
-    const ticket = await Ticket.findById(req.params.id)
+    const ticket = await Ticket.findOne(scopeToOrg(req, { _id: req.params.id }))
       .populate('customer', 'name email phone')
       .populate('assignedTo', 'name')
       .populate('messages.sender', 'name avatar');
@@ -40,22 +43,30 @@ router.get('/:id', auth, async (req, res) => {
 });
 
 // Create
-router.post('/', auth, async (req, res) => {
+router.post('/', [auth, authorizePermissions('tickets.create')], async (req, res) => {
   try {
-    const ticket = new Ticket(req.body);
+    const cleanBody = sanitizeTenantBody(req.body);
+    if (cleanBody.customer) {
+      await assertSameTenant(req, Customer, cleanBody.customer, 'Customer');
+    }
+    const ticket = new Ticket({
+      ...cleanBody,
+      organizationId: req.organizationId || null,
+    });
     await ticket.save();
     res.json(ticket);
   } catch (err) {
     console.error(err.message);
+    if (err.status) return res.status(err.status).json({ msg: err.message });
     res.status(500).send('Server error');
   }
 });
 
 // Update
-router.put('/:id', auth, async (req, res) => {
+router.put('/:id', [auth, authorizePermissions('tickets.update')], async (req, res) => {
   try {
-    const updates = req.body;
-    const ticket = await Ticket.findByIdAndUpdate(req.params.id, updates, { new: true });
+    const updates = sanitizeTenantBody(req.body);
+    const ticket = await Ticket.findOneAndUpdate(scopeToOrg(req, { _id: req.params.id }), updates, { new: true });
     if (!ticket) return res.status(404).json({ msg: 'Ticket not found' });
     res.json(ticket);
   } catch (err) {
@@ -65,10 +76,10 @@ router.put('/:id', auth, async (req, res) => {
 });
 
 // Add message
-router.post('/:id/messages', auth, async (req, res) => {
+router.post('/:id/messages', [auth, authorizePermissions('tickets.update')], async (req, res) => {
   try {
     const { message, isInternal } = req.body;
-    const ticket = await Ticket.findById(req.params.id);
+    const ticket = await Ticket.findOne(scopeToOrg(req, { _id: req.params.id }));
     if (!ticket) return res.status(404).json({ msg: 'Ticket not found' });
 
     ticket.messages.push({

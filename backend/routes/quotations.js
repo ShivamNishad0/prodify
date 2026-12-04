@@ -1,6 +1,7 @@
 const express = require('express');
 const PDFDocument = require('pdfkit');
 const auth = require('../middleware/auth');
+const { authorizePermissions } = require('../middleware/roleAuth');
 const Quotation = require('../models/Quotation');
 const Order = require('../models/Order');
 const Invoice = require('../models/Invoice');
@@ -45,7 +46,7 @@ function computeQuotationTotals({ items = [], taxType = 'cgst_sgst', discount = 
 }
 
 // Get all quotations
-router.get('/', auth, async (req, res) => {
+router.get('/', [auth, authorizePermissions('quotations.read')], async (req, res) => {
   try {
     const { status, customer, page, limit } = req.query;
     const query = scopeToOrg(req, { isDeleted: { $ne: true } });
@@ -77,7 +78,7 @@ router.get('/', auth, async (req, res) => {
 });
 
 // Get single quotation
-router.get('/:id', auth, async (req, res) => {
+router.get('/:id', [auth, authorizePermissions('quotations.read')], async (req, res) => {
   try {
     const quotation = await Quotation.findOne(scopeToOrg(req, { _id: req.params.id }))
       .populate('customer', 'name email phone address')
@@ -92,7 +93,7 @@ router.get('/:id', auth, async (req, res) => {
 });
 
 // Create quotation
-router.post('/', auth, async (req, res) => {
+router.post('/', [auth, authorizePermissions('quotations.create')], async (req, res) => {
   try {
     const { customer, account, deal, items, taxType, discount, shipping, validUntil, terms, notes } = req.body;
     if (!customer) return res.status(400).json({ msg: 'Customer is required' });
@@ -127,7 +128,7 @@ router.post('/', auth, async (req, res) => {
 });
 
 // Update quotation
-router.put('/:id', auth, async (req, res) => {
+router.put('/:id', [auth, authorizePermissions('quotations.update')], async (req, res) => {
   try {
     const existing = await Quotation.findOne(scopeToOrg(req, { _id: req.params.id }));
     if (!existing) return res.status(404).json({ msg: 'Quotation not found' });
@@ -161,7 +162,7 @@ router.put('/:id', auth, async (req, res) => {
 });
 
 // Convert quotation to Sales Order + GST Invoice
-router.post('/:id/convert-to-order', auth, async (req, res) => {
+router.post('/:id/convert-to-order', [auth, authorizePermissions('quotations.update', 'orders.create')], async (req, res) => {
   try {
     const quotation = await Quotation.findOne(scopeToOrg(req, { _id: req.params.id }));
     if (!quotation) return res.status(404).json({ msg: 'Quotation not found' });
@@ -239,7 +240,7 @@ router.post('/:id/convert-to-order', auth, async (req, res) => {
 });
 
 // Download Quotation PDF
-router.get('/:id/pdf', auth, async (req, res) => {
+router.get('/:id/pdf', [auth, authorizePermissions('quotations.read')], async (req, res) => {
   try {
     const quotation = await Quotation.findOne(scopeToOrg(req, { _id: req.params.id }))
       .populate('customer', 'name email address')
@@ -294,7 +295,7 @@ router.get('/:id/pdf', auth, async (req, res) => {
 });
 
 // Soft-delete quotation
-router.delete('/:id', auth, async (req, res) => {
+router.delete('/:id', [auth, authorizePermissions('quotations.delete')], async (req, res) => {
   try {
     const quotation = await Quotation.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.id }),

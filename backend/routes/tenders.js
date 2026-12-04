@@ -3,6 +3,7 @@ const router = express.Router();
 const Tender = require('../models/Tender');
 const auth = require('../middleware/auth');
 const { authorizeRoles } = require('../middleware/roleAuth');
+const { scopeToOrg, sanitizeTenantBody } = require('../utils/crmAutomation');
 
 // @route   GET api/tenders
 // @desc    Get all tenders
@@ -45,13 +46,14 @@ router.get('/', auth, async (req, res) => {
     const sort = {};
     sort[sortBy] = order === 'asc' ? 1 : -1;
 
-    const tenders = await Tender.find(filter)
+    const scopedFilter = scopeToOrg(req, filter);
+    const tenders = await Tender.find(scopedFilter)
       .sort(sort)
       .skip(skip)
       .limit(parseInt(limit))
       .select('-termsConditions -eligibility');
 
-    const total = await Tender.countDocuments(filter);
+    const total = await Tender.countDocuments(scopedFilter);
 
     res.json({
       tenders,
@@ -73,7 +75,7 @@ router.get('/', auth, async (req, res) => {
 // @access  Public
 router.get('/:id', auth, async (req, res) => {
   try {
-    const tender = await Tender.findById(req.params.id);
+    const tender = await Tender.findOne(scopeToOrg(req, { _id: req.params.id }));
     
     if (!tender) {
       return res.status(404).json({ msg: 'Tender not found' });
@@ -96,14 +98,14 @@ router.get('/search/:query', auth, async (req, res) => {
   try {
     const query = req.params.query;
     
-    const tenders = await Tender.find({
+    const tenders = await Tender.find(scopeToOrg(req, {
       $or: [
         { title: { $regex: query, $options: 'i' } },
         { description: { $regex: query, $options: 'i' } },
         { organization: { $regex: query, $options: 'i' } },
         { tenderId: { $regex: query, $options: 'i' } }
       ]
-    })
+    }))
     .select('title organization tenderId category estimatedValue applicationDeadline status location')
     .limit(20);
 
@@ -119,7 +121,7 @@ router.get('/search/:query', auth, async (req, res) => {
 // @access  Public
 router.get('/categories/list', auth, async (req, res) => {
   try {
-    const categories = await Tender.distinct('category');
+    const categories = await Tender.distinct('category', scopeToOrg(req, {}));
     res.json(categories);
   } catch (err) {
     console.error(err.message);
@@ -132,7 +134,10 @@ router.get('/categories/list', auth, async (req, res) => {
 // @access  Private (Admin)
 router.post('/', [auth, authorizeRoles('admin', 'ceo', 'manager')], async (req, res) => {
   try {
-    const newTender = new Tender(req.body);
+    const newTender = new Tender({
+      ...sanitizeTenantBody(req.body),
+      organizationId: req.organizationId || null,
+    });
     const tender = await newTender.save();
     res.json(tender);
   } catch (err) {
@@ -146,15 +151,15 @@ router.post('/', [auth, authorizeRoles('admin', 'ceo', 'manager')], async (req, 
 // @access  Private (Admin)
 router.put('/:id', [auth, authorizeRoles('admin', 'ceo', 'manager')], async (req, res) => {
   try {
-    let tender = await Tender.findById(req.params.id);
+    let tender = await Tender.findOne(scopeToOrg(req, { _id: req.params.id }));
 
     if (!tender) {
       return res.status(404).json({ msg: 'Tender not found' });
     }
 
-    tender = await Tender.findByIdAndUpdate(
-      req.params.id,
-      { $set: req.body },
+    tender = await Tender.findOneAndUpdate(
+      scopeToOrg(req, { _id: req.params.id }),
+      { $set: sanitizeTenantBody(req.body) },
       { new: true }
     );
 
@@ -170,13 +175,13 @@ router.put('/:id', [auth, authorizeRoles('admin', 'ceo', 'manager')], async (req
 // @access  Private (Admin)
 router.delete('/:id', [auth, authorizeRoles('admin', 'ceo', 'manager')], async (req, res) => {
   try {
-    const tender = await Tender.findById(req.params.id);
+    const tender = await Tender.findOne(scopeToOrg(req, { _id: req.params.id }));
 
     if (!tender) {
       return res.status(404).json({ msg: 'Tender not found' });
     }
 
-    await Tender.findByIdAndDelete(req.params.id);
+    await Tender.findOneAndDelete(scopeToOrg(req, { _id: req.params.id }));
     res.json({ msg: 'Tender removed' });
   } catch (err) {
     console.error(err.message);

@@ -2,13 +2,14 @@ const express = require('express');
 const router = express.Router();
 const auth = require('../middleware/auth');
 const Notification = require('../models/Notification');
+const { scopeToOrg } = require('../utils/crmAutomation');
 
 // @route   GET api/notifications
 // @desc    Get all notifications for current user
 // @access  Private
 router.get('/', auth, async (req, res) => {
   try {
-    const notifications = await Notification.find({ user: req.user.id })
+    const notifications = await Notification.find(scopeToOrg(req, { user: req.user.id }))
       .sort({ createdAt: -1 });
     res.json(notifications);
   } catch (err) {
@@ -25,6 +26,7 @@ router.post('/', auth, async (req, res) => {
 
   try {
     const newNotification = new Notification({
+      organizationId: req.organizationId || null,
       user: req.user.id,
       message,
       type
@@ -43,7 +45,7 @@ router.post('/', auth, async (req, res) => {
 // @access  Private
 router.put('/:id/read', auth, async (req, res) => {
   try {
-    let notification = await Notification.findById(req.params.id);
+    let notification = await Notification.findOne(scopeToOrg(req, { _id: req.params.id }));
 
     if (!notification) {
       return res.status(404).json({ msg: 'Notification not found' });
@@ -72,7 +74,7 @@ router.put('/:id/read', auth, async (req, res) => {
 // @access  Private
 router.delete('/:id', auth, async (req, res) => {
   try {
-    let notification = await Notification.findById(req.params.id);
+    let notification = await Notification.findOne(scopeToOrg(req, { _id: req.params.id }));
 
     if (!notification) {
       return res.status(404).json({ msg: 'Notification not found' });

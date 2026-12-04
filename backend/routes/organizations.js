@@ -7,8 +7,9 @@ const Organization = require('../models/Organization');
 const User = require('../models/User');
 const AuditLog = require('../models/AuditLog');
 const Invite = require('../models/Invite');
+const Role = require('../models/Role');
 const auth = require('../middleware/auth');
-const { authorizeRoles } = require('../middleware/roleAuth');
+const { authorizeRoles, authorizePlatformAdmin, ROLE_PERMISSIONS } = require('../middleware/roleAuth');
 const { recordAudit } = require('../utils/crmAutomation');
 
 const router = express.Router();
@@ -50,7 +51,7 @@ router.post('/register', async (req, res) => {
       name,
       email,
       password: hashedPassword,
-      role: 'admin',
+      role: 'Organization Owner',
       organizationId: organization._id,
       company: organizationName,
     });
@@ -335,6 +336,111 @@ router.post('/invites/accept', async (req, res) => {
       token: authToken,
       user: { id: user.id, name: user.name, email: user.email, role: user.role, organizationId: invite.organizationId },
     });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+/**
+ * @route   GET /api/organizations/platform/tenants
+ * @desc    Platform Super Admin: list all organizations across the platform
+ * @access  Private (Super Admin only)
+ */
+router.get('/platform/tenants', [auth, authorizePlatformAdmin], async (req, res) => {
+  try {
+    const orgs = await Organization.find().populate('owner', 'name email').sort({ createdAt: -1 });
+    res.json(orgs);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+/**
+ * @route   GET /api/organizations/roles
+ * @desc    List default system roles & custom organization roles
+ * @access  Private (Admin / Organization Owner / CEO / Manager)
+ */
+router.get('/roles', [auth, authorizeRoles('Organization Owner', 'admin', 'CEO', 'Manager')], async (req, res) => {
+  try {
+    const customRoles = req.organizationId
+      ? await Role.find({ organizationId: req.organizationId }).sort({ createdAt: -1 })
+      : [];
+    res.json({ systemRoles: ROLE_PERMISSIONS, customRoles });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+/**
+ * @route   POST /api/organizations/roles
+ * @desc    Create a custom role for the current organization
+ * @access  Private (Organization Owner / Admin)
+ */
+router.post('/roles', [auth, authorizeRoles('Organization Owner', 'admin')], async (req, res) => {
+  try {
+    const { name, description, permissions, recordScope } = req.body;
+    if (!name) return res.status(400).json({ msg: 'Role name is required' });
+
+    const role = await Role.create({
+      organizationId: req.organizationId || null,
+      name,
+      description: description || '',
+      permissions: Array.isArray(permissions) ? permissions : [],
+      recordScope: recordScope || 'all',
+    });
+
+    await recordAudit({ action: 'CREATE', entity: 'Role', entityId: role._id, details: `Created custom role "${name}"`, req });
+    res.status(201).json(role);
+  } catch (err) {
+    console.error(err.message);
+    if (err.code === 11000) return res.status(400).json({ msg: 'Role with this name already exists' });
+    res.status(500).send('Server error');
+  }
+});
+
+/**
+ * @route   DELETE /api/organizations/roles/:id
+ * @desc    Delete a custom role
+ * @access  Private (Organization Owner / Admin)
+ */
+router.delete('/roles/:id', [auth, authorizeRoles('Organization Owner', 'admin')], async (req, res) => {
+  try {
+    const role = await Role.findOneAndDelete({ _id: req.params.id, organizationId: req.organizationId || null });
+    if (!role) return res.status(404).json({ msg: 'Custom role not found' });
+    res.json({ msg: 'Custom role deleted' });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+/**
+ * @route   PUT /api/organizations/members/:userId/permissions
+ * @desc    Update a team member's role, customRoleId, or permissions
+ * @access  Private (Organization Owner / Admin)
+ */
+router.put('/members/:userId/permissions', [auth, authorizeRoles('Organization Owner', 'admin')], async (req, res) => {
+  try {
+    const { role, customRoleId, permissions, teamId, isActive } = req.body;
+    const query = req.organizationId
+      ? { _id: req.params.userId, organizationId: req.organizationId }
+      : { _id: req.params.userId };
+
+    const updateData = {};
+    if (role && role !== 'super_admin') updateData.role = role;
+    if (customRoleId !== undefined) updateData.customRoleId = customRoleId || null;
+    if (Array.isArray(permissions)) updateData.permissions = permissions;
+    if (teamId !== undefined) updateData.teamId = teamId || null;
+    if (typeof isActive === 'boolean') updateData.isActive = isActive;
+
+    const member = await User.findOneAndUpdate(query, { $set: updateData }, { new: true }).select('-password');
+    if (!member) return res.status(404).json({ msg: 'Member not found in your organization' });
+
+    await recordAudit({ action: 'UPDATE', entity: 'User', entityId: member._id, details: `Updated permissions/role for ${member.email}`, changes: updateData, req });
+    res.json(member);
   } catch (err) {
     console.error(err.message);
     res.status(500).send('Server error');

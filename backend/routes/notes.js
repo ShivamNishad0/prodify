@@ -2,13 +2,14 @@ const express = require('express');
 const router = express.Router();
 const auth = require('../middleware/auth');
 const Note = require('../models/Note');
+const { scopeToOrg } = require('../utils/crmAutomation');
 
 // @route   GET api/notes
 // @desc    Get all notes for current user
 // @access  Private
 router.get('/', auth, async (req, res) => {
   try {
-    const notes = await Note.find({ user: req.user.id }).sort({ createdAt: -1 });
+    const notes = await Note.find(scopeToOrg(req, { user: req.user.id })).sort({ createdAt: -1 });
     res.json(notes);
   } catch (err) {
     console.error(err.message);
@@ -24,6 +25,7 @@ router.post('/', auth, async (req, res) => {
 
   try {
     const newNote = new Note({
+      organizationId: req.organizationId || null,
       user: req.user.id,
       content,
       color
@@ -44,7 +46,7 @@ router.put('/:id', auth, async (req, res) => {
   const { content, color } = req.body;
 
   try {
-    let note = await Note.findById(req.params.id);
+    let note = await Note.findOne(scopeToOrg(req, { _id: req.params.id }));
 
     if (!note) return res.status(404).json({ msg: 'Note not found' });
     if (note.user.toString() !== req.user.id) {
@@ -69,7 +71,7 @@ router.put('/:id', auth, async (req, res) => {
 // @access  Private
 router.delete('/:id', auth, async (req, res) => {
   try {
-    let note = await Note.findById(req.params.id);
+    let note = await Note.findOne(scopeToOrg(req, { _id: req.params.id }));
 
     if (!note) return res.status(404).json({ msg: 'Note not found' });
     if (note.user.toString() !== req.user.id) {

@@ -16,7 +16,19 @@ const userSchema = new mongoose.Schema({
   },
   role: {
     type: String,
-    enum: ['CEO', 'Sales', 'Manager', 'Support', 'Accountant', 'Marketing', 'Viewer', 'admin', 'super_admin'],
+    enum: [
+      'super_admin',
+      'Organization Owner',
+      'admin',
+      'CEO',
+      'Manager',
+      'Sales',
+      'Support',
+      'Accountant',
+      'Marketing',
+      'Employee',
+      'Viewer',
+    ],
     default: 'Sales',
   },
   organizationId: {
@@ -25,12 +37,33 @@ const userSchema = new mongoose.Schema({
     index: true,
     default: null,
   },
+  teamId: {
+    type: mongoose.Schema.Types.ObjectId,
+    default: null,
+  },
+  customRoleId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Role',
+    default: null,
+  },
   permissions: [{
     type: String,
   }],
   isActive: {
     type: Boolean,
     default: true,
+  },
+  isEmailVerified: {
+    type: Boolean,
+    default: false,
+  },
+  emailVerificationToken: {
+    type: String,
+    default: null,
+  },
+  emailVerificationExpiry: {
+    type: Date,
+    default: null,
   },
   lastLoginAt: {
     type: Date,

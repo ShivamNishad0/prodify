@@ -1,5 +1,6 @@
 const express = require('express');
 const auth = require('../middleware/auth');
+const { authorizePermissions } = require('../middleware/roleAuth');
 const Account = require('../models/Account');
 const Customer = require('../models/Customer');
 const Deal = require('../models/Deal');
@@ -8,7 +9,7 @@ const { scopeToOrg, recordAudit } = require('../utils/crmAutomation');
 const router = express.Router();
 
 // Get all accounts (supports ?search=&page=&limit=)
-router.get('/', auth, async (req, res) => {
+router.get('/', [auth, authorizePermissions('accounts.read')], async (req, res) => {
   try {
     const { search, industry, includeDeleted, page, limit } = req.query;
     const query = scopeToOrg(req, includeDeleted === 'true' ? {} : { isDeleted: { $ne: true } });
@@ -42,7 +43,7 @@ router.get('/', auth, async (req, res) => {
 });
 
 // Get single account with linked contacts and deals
-router.get('/:id', auth, async (req, res) => {
+router.get('/:id', [auth, authorizePermissions('accounts.read')], async (req, res) => {
   try {
     const account = await Account.findOne(scopeToOrg(req, { _id: req.params.id }))
       .populate('owner', 'name email')
@@ -62,7 +63,7 @@ router.get('/:id', auth, async (req, res) => {
 });
 
 // Create account
-router.post('/', auth, async (req, res) => {
+router.post('/', [auth, authorizePermissions('accounts.create')], async (req, res) => {
   try {
     const account = await Account.create({
       ...req.body,
@@ -78,7 +79,7 @@ router.post('/', auth, async (req, res) => {
 });
 
 // Update account
-router.put('/:id', auth, async (req, res) => {
+router.put('/:id', [auth, authorizePermissions('accounts.update')], async (req, res) => {
   try {
     const account = await Account.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.id }),
@@ -95,7 +96,7 @@ router.put('/:id', auth, async (req, res) => {
 });
 
 // Soft-delete account
-router.delete('/:id', auth, async (req, res) => {
+router.delete('/:id', [auth, authorizePermissions('accounts.delete')], async (req, res) => {
   try {
     const account = await Account.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.id }),
@@ -112,7 +113,7 @@ router.delete('/:id', auth, async (req, res) => {
 });
 
 // Restore account
-router.put('/:id/restore', auth, async (req, res) => {
+router.put('/:id/restore', [auth, authorizePermissions('accounts.update')], async (req, res) => {
   try {
     const account = await Account.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.id }),

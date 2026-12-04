@@ -7,6 +7,8 @@ const Invoice = require('../models/Invoice');
 const Ticket = require('../models/Ticket');
 const Contract = require('../models/Contract');
 
+const { scopeToOrg } = require('../utils/crmAutomation');
+
 const router = express.Router();
 
 /**
@@ -32,22 +34,22 @@ router.get('/', auth, async (req, res) => {
     const notDeleted = { isDeleted: { $ne: true } };
 
     const [customers, leads, deals, invoices, tickets, contracts] = await Promise.all([
-      Customer.find({ ...notDeleted, $or: [{ name: regex }, { email: regex }, { phone: regex }] })
+      Customer.find(scopeToOrg(req, { ...notDeleted, $or: [{ name: regex }, { email: regex }, { phone: regex }] }))
         .select('name email status')
         .limit(5),
-      Lead.find({ $or: [{ name: regex }, { email: regex }, { company: regex }] })
+      Lead.find(scopeToOrg(req, { $or: [{ name: regex }, { email: regex }, { company: regex }] }))
         .select('name email company status')
         .limit(5),
-      Deal.find({ ...notDeleted, title: regex })
+      Deal.find(scopeToOrg(req, { ...notDeleted, title: regex }))
         .select('title value stage')
         .limit(5),
-      Invoice.find({ ...notDeleted, invoiceNumber: regex })
+      Invoice.find(scopeToOrg(req, { ...notDeleted, invoiceNumber: regex }))
         .select('invoiceNumber totalAmount status')
         .limit(5),
-      Ticket.find({ $or: [{ subject: regex }, { ticketNumber: regex }] })
+      Ticket.find(scopeToOrg(req, { $or: [{ subject: regex }, { ticketNumber: regex }] }))
         .select('ticketNumber subject status priority')
         .limit(5),
-      Contract.find({ ...notDeleted, title: regex })
+      Contract.find(scopeToOrg(req, { ...notDeleted, title: regex }))
         .select('title status value')
         .limit(5),
     ]);

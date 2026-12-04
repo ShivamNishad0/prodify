@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useState } from 'react';
-import { FiUser, FiBell, FiLock, FiGlobe, FiDatabase, FiSave, FiBriefcase, FiUsers, FiActivity } from 'react-icons/fi';
+import { FiUser, FiBell, FiLock, FiGlobe, FiDatabase, FiSave, FiBriefcase, FiUsers, FiActivity, FiShield } from 'react-icons/fi';
 import { OrganizationTab, TeamInvitesTab, AuditLogsTab } from './OrganizationSettingsTab';
+import { PermissionsTab } from './PermissionsTab';
 
 const SettingsManager = () => {
     const [activeTab, setActiveTab] = useState('Profile');
@@ -25,6 +26,7 @@ const SettingsManager = () => {
                     {[
                         { id: 'Profile', icon: <FiUser /> },
                         { id: 'Organization', icon: <FiBriefcase /> },
+                        { id: 'Permissions', icon: <FiShield /> },
                         { id: 'Team Invites', icon: <FiUsers /> },
                         { id: 'Audit Logs', icon: <FiActivity /> },
                         { id: 'Notifications', icon: <FiBell /> },
@@ -41,6 +43,7 @@ const SettingsManager = () => {
                 {/* Content Area */}
                 <div className="bg-white rounded-[15px] p-6.25 shadow-sm border border-gray-200">
                     {activeTab === 'Organization' && <OrganizationTab />}
+                    {activeTab === 'Permissions' && <PermissionsTab />}
                     {activeTab === 'Team Invites' && <TeamInvitesTab />}
                     {activeTab === 'Audit Logs' && <AuditLogsTab />}
                     {activeTab === 'Profile' && (

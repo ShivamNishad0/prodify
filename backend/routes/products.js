@@ -2,6 +2,7 @@ const express = require('express');
 const auth = require('../middleware/auth');
 const adminAuth = require('../middleware/adminAuth');
 const Product = require('../models/Product');
+const { scopeToOrg } = require('../utils/crmAutomation');
 const {
   createUploader,
   saveUploadedFile,
@@ -47,13 +48,14 @@ router.get('/', auth, async (req, res) => {
     const sortOptions = {};
     sortOptions[sortBy] = sortOrder === 'asc' ? 1 : -1;
 
-    const products = await Product.find(query)
+    const scopedQuery = scopeToOrg(req, query);
+    const products = await Product.find(scopedQuery)
       .sort(sortOptions)
       .limit(parseInt(limit))
       .skip((parseInt(page) - 1) * parseInt(limit))
       .populate('createdBy', 'name email');
 
-    const total = await Product.countDocuments(query);
+    const total = await Product.countDocuments(scopedQuery);
 
     res.json({
       products,
@@ -70,7 +72,7 @@ router.get('/', auth, async (req, res) => {
 // Get product by ID
 router.get('/:id', auth, async (req, res) => {
   try {
-    const product = await Product.findById(req.params.id)
+    const product = await Product.findOne(scopeToOrg(req, { _id: req.params.id }))
       .populate('createdBy', 'name email');
 
     if (!product) {
@@ -124,13 +126,14 @@ router.post('/', adminAuth, upload.single('photo'), async (req, res) => {
 
     // Check for duplicate SKU
     if (sku) {
-      const existingProduct = await Product.findOne({ sku });
+      const existingProduct = await Product.findOne(scopeToOrg(req, { sku }));
       if (existingProduct) {
         return res.status(400).json({ msg: 'Product with this SKU already exists' });
       }
     }
 
     const product = new Product({
+      organizationId: req.organizationId || null,
       title,
       description,
       price: parseFloat(price),
@@ -215,7 +218,7 @@ router.put('/:id', adminAuth, upload.single('photo'), async (req, res) => {
 
     // Check for duplicate SKU (excluding current product)
     if (sku) {
-      const existingProduct = await Product.findOne({ sku, _id: { $ne: req.params.id } });
+      const existingProduct = await Product.findOne(scopeToOrg(req, { sku, _id: { $ne: req.params.id } }));
       if (existingProduct) {
         return res.status(400).json({ msg: 'Product with this SKU already exists' });
       }
@@ -263,8 +266,8 @@ router.put('/:id', adminAuth, upload.single('photo'), async (req, res) => {
       updateData.photo = existingPhoto;
     }
 
-    const product = await Product.findByIdAndUpdate(
-      req.params.id,
+    const product = await Product.findOneAndUpdate(
+      scopeToOrg(req, { _id: req.params.id }),
       updateData,
       { new: true, runValidators: true }
     );
@@ -286,7 +289,7 @@ router.put('/:id', adminAuth, upload.single('photo'), async (req, res) => {
 // Delete product
 router.delete('/:id', adminAuth, async (req, res) => {
   try {
-    const product = await Product.findById(req.params.id);
+    const product = await Product.findOne(scopeToOrg(req, { _id: req.params.id }));
 
     if (!product) {
       return res.status(404).json({ msg: 'Product not found' });
@@ -297,7 +300,7 @@ router.delete('/:id', adminAuth, async (req, res) => {
       await deleteUploadedFile(product.photo);
     }
 
-    await Product.findByIdAndDelete(req.params.id);
+    await Product.findOneAndDelete(scopeToOrg(req, { _id: req.params.id }));
     res.json({ msg: 'Product deleted successfully' });
   } catch (err) {
     console.error(err.message);

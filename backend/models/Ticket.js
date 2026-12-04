@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 
 const ticketSchema = new mongoose.Schema({
+  organizationId: { type: mongoose.Schema.Types.ObjectId, ref: 'Organization', index: true, default: null },
   ticketNumber: { type: String, unique: true },
   subject: { type: String, required: true },
   description: { type: String, required: true },

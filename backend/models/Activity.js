@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 
 const activitySchema = new mongoose.Schema({
+  organizationId: { type: mongoose.Schema.Types.ObjectId, ref: 'Organization', index: true, default: null },
   type: { 
     type: String, 
     enum: ['note','call','email','meeting','order','task','status_change','lead_converted'],

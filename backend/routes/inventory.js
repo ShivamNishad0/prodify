@@ -1,15 +1,17 @@
 const express = require('express');
 const auth = require('../middleware/auth');
 const Inventory = require('../models/Inventory');
+const Product = require('../models/Product');
+const { scopeToOrg, sanitizeTenantBody, assertSameTenant } = require('../utils/crmAutomation');
 
 const router = express.Router();
 
 // Get low stock items
 router.get('/low-stock', auth, async (req, res) => {
   try {
-    const inventory = await Inventory.find({
+    const inventory = await Inventory.find(scopeToOrg(req, {
       $expr: { $lte: ["$quantity", "$reorderPoint"] }
-    }).populate('product', 'name');
+    })).populate('product', 'name');
     res.json(inventory);
   } catch (err) {
     console.error(err.message);
@@ -20,7 +22,7 @@ router.get('/low-stock', auth, async (req, res) => {
 // Get all inventory items
 router.get('/', auth, async (req, res) => {
   try {
-    const inventory = await Inventory.find().populate('product', 'name');
+    const inventory = await Inventory.find(scopeToOrg(req, {})).populate('product', 'name');
     res.json(inventory);
   } catch (err) {
     console.error(err.message);
@@ -31,7 +33,7 @@ router.get('/', auth, async (req, res) => {
 // Get inventory item by ID
 router.get('/:id', auth, async (req, res) => {
   try {
-    const item = await Inventory.findById(req.params.id).populate('product', 'name');
+    const item = await Inventory.findOne(scopeToOrg(req, { _id: req.params.id })).populate('product', 'name');
     if (!item) {
       return res.status(404).json({ msg: 'Inventory item not found' });
     }
@@ -46,7 +48,9 @@ router.get('/:id', auth, async (req, res) => {
 router.post('/', auth, async (req, res) => {
   try {
     const { product, quantity, location, reorderPoint, reorderQuantity, supplier, sku } = req.body;
+    await assertSameTenant(req, Product, product, 'Product');
     const item = new Inventory({
+      organizationId: req.organizationId || null,
       product,
       quantity,
       location,
@@ -73,7 +77,7 @@ router.post('/', auth, async (req, res) => {
 router.post('/:id/restock', auth, async (req, res) => {
   try {
     const { quantity } = req.body;
-    const item = await Inventory.findById(req.params.id);
+    const item = await Inventory.findOne(scopeToOrg(req, { _id: req.params.id }));
     if (!item) return res.status(404).json({ msg: 'Item not found' });
     
     item.quantity += quantity;
@@ -95,7 +99,7 @@ router.post('/:id/restock', auth, async (req, res) => {
 router.post('/:id/adjust', auth, async (req, res) => {
   try {
     const { quantityOffset, reason } = req.body;
-    const item = await Inventory.findById(req.params.id);
+    const item = await Inventory.findOne(scopeToOrg(req, { _id: req.params.id }));
     if (!item) return res.status(404).json({ msg: 'Item not found' });
     
     item.quantity += quantityOffset;
@@ -116,7 +120,7 @@ router.post('/:id/adjust', auth, async (req, res) => {
 // History
 router.get('/:id/history', auth, async (req, res) => {
   try {
-    const item = await Inventory.findById(req.params.id).populate('history.performedBy', 'name');
+    const item = await Inventory.findOne(scopeToOrg(req, { _id: req.params.id })).populate('history.performedBy', 'name');
     if (!item) return res.status(404).json({ msg: 'Item not found' });
     // sort history desc manually or rely on dates since they are pushed
     res.json(item.history.reverse());
@@ -129,8 +133,8 @@ router.get('/:id/history', auth, async (req, res) => {
 // Update inventory item
 router.put('/:id', auth, async (req, res) => {
   try {
-    const updates = { ...req.body, updatedAt: Date.now() };
-    const item = await Inventory.findByIdAndUpdate(req.params.id, updates, { new: true });
+    const updates = { ...sanitizeTenantBody(req.body), updatedAt: Date.now() };
+    const item = await Inventory.findOneAndUpdate(scopeToOrg(req, { _id: req.params.id }), updates, { new: true });
     if (!item) {
       return res.status(404).json({ msg: 'Inventory item not found' });
     }
@@ -144,7 +148,7 @@ router.put('/:id', auth, async (req, res) => {
 // Delete inventory item
 router.delete('/:id', auth, async (req, res) => {
   try {
-    const item = await Inventory.findByIdAndDelete(req.params.id);
+    const item = await Inventory.findOneAndDelete(scopeToOrg(req, { _id: req.params.id }));
     if (!item) {
       return res.status(404).json({ msg: 'Inventory item not found' });
     }

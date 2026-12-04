@@ -1,12 +1,13 @@
 const express = require('express');
 const auth = require('../middleware/auth');
+const { authorizePermissions } = require('../middleware/roleAuth');
 const Customer = require('../models/Customer');
 const { scopeToOrg, recordAudit } = require('../utils/crmAutomation');
 
 const router = express.Router();
 
 // Get all customers with metrics
-router.get('/', auth, async (req, res) => {
+router.get('/', [auth, authorizePermissions('customers.read')], async (req, res) => {
   try {
     const { tags, segment, industry, companySize, region, includeDeleted } = req.query;
     let query = scopeToOrg(req, includeDeleted === 'true' ? {} : { isDeleted: { $ne: true } });
@@ -50,9 +51,9 @@ router.get('/', auth, async (req, res) => {
 });
 
 // Get customer by ID
-router.get('/:id', auth, async (req, res) => {
+router.get('/:id', [auth, authorizePermissions('customers.read')], async (req, res) => {
   try {
-    const customer = await Customer.findById(req.params.id);
+    const customer = await Customer.findOne(scopeToOrg(req, { _id: req.params.id }));
     if (!customer) {
       return res.status(404).json({ msg: 'Customer not found' });
     }
@@ -64,10 +65,11 @@ router.get('/:id', auth, async (req, res) => {
 });
 
 // Create customer
-router.post('/', auth, async (req, res) => {
+router.post('/', [auth, authorizePermissions('customers.create')], async (req, res) => {
   try {
     const { name, email, phone, address, status } = req.body;
     const customer = new Customer({
+      organizationId: req.organizationId || null,
       name,
       email,
       phone,
@@ -75,6 +77,7 @@ router.post('/', auth, async (req, res) => {
       status,
     });
     await customer.save();
+    await recordAudit({ action: 'CREATE', entity: 'Customer', entityId: customer._id, details: `Created customer ${customer.name}`, req });
     res.json(customer);
   } catch (err) {
     console.error(err.message);
@@ -83,11 +86,11 @@ router.post('/', auth, async (req, res) => {
 });
 
 // Update customer
-router.put('/:id', auth, async (req, res) => {
+router.put('/:id', [auth, authorizePermissions('customers.update')], async (req, res) => {
   try {
     const { name, email, phone, address, status } = req.body;
-    const customer = await Customer.findByIdAndUpdate(
-      req.params.id,
+    const customer = await Customer.findOneAndUpdate(
+      scopeToOrg(req, { _id: req.params.id }),
       { name, email, phone, address, status, updatedAt: Date.now() },
       { new: true }
     );
@@ -102,7 +105,7 @@ router.put('/:id', auth, async (req, res) => {
 });
 
 // Soft-delete customer
-router.delete('/:id', auth, async (req, res) => {
+router.delete('/:id', [auth, authorizePermissions('customers.delete')], async (req, res) => {
   try {
     const customer = await Customer.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.id }),
@@ -121,7 +124,7 @@ router.delete('/:id', auth, async (req, res) => {
 });
 
 // Restore soft-deleted customer
-router.put('/:id/restore', auth, async (req, res) => {
+router.put('/:id/restore', [auth, authorizePermissions('customers.update')], async (req, res) => {
   try {
     const customer = await Customer.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.id }),

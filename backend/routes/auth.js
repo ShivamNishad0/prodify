@@ -4,7 +4,40 @@ const jwt = require('jsonwebtoken');
 const nodemailer = require('nodemailer');
 const crypto = require('crypto');
 const User = require('../models/User');
+const Session = require('../models/Session');
 const { recordAudit } = require('../utils/crmAutomation');
+
+function hashToken(rawToken) {
+  return crypto.createHash('sha256').update(String(rawToken)).digest('hex');
+}
+
+async function issueSessionTokens(user, req) {
+  const refreshToken = crypto.randomBytes(32).toString('hex');
+  const session = await Session.create({
+    organizationId: user.organizationId || null,
+    user: user._id,
+    refreshTokenHash: hashToken(refreshToken),
+    userAgent: req.headers['user-agent'] || '',
+    ip: req.ip || req.headers['x-forwarded-for'] || '',
+    expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+  });
+
+  const payload = {
+    user: {
+      id: user.id,
+      role: user.role,
+      organizationId: user.organizationId || null,
+      permissions: user.permissions || [],
+      sessionId: session._id,
+    },
+  };
+
+  const token = jwt.sign(payload, process.env.JWT_SECRET, {
+    expiresIn: process.env.JWT_ACCESS_EXPIRE || '15m',
+  });
+
+  return { token, refreshToken, sessionId: session._id };
+}
 const {
   createUploader,
   saveUploadedFile,
@@ -146,35 +179,22 @@ router.post('/login', async (req, res) => {
       req,
     });
 
-    // Create JWT token
-    const payload = {
+    // Issue short-lived access token + rotating refresh token
+    const { token, refreshToken } = await issueSessionTokens(user, req);
+
+    res.json({
+      token,
+      refreshToken,
       user: {
         id: user.id,
+        name: user.name,
+        email: user.email,
         role: user.role,
         organizationId: user.organizationId || null,
-        permissions: user.permissions || [],
-      },
-    };
-
-    jwt.sign(
-      payload,
-      process.env.JWT_SECRET,
-      { expiresIn: process.env.JWT_EXPIRE || '7d' },
-      (err, token) => {
-        if (err) throw err;
-        res.json({
-          token,
-          user: {
-            id: user.id,
-            name: user.name,
-            email: user.email,
-            role: user.role,
-            organizationId: user.organizationId || null,
-            authProvider: user.authProvider || 'local'
-          }
-        });
+        isEmailVerified: Boolean(user.isEmailVerified),
+        authProvider: user.authProvider || 'local'
       }
-    );
+    });
   } catch (err) {
     console.error(err.message);
     res.status(500).send('Server error');
@@ -259,6 +279,9 @@ router.post('/reset-password/:token', async (req, res) => {
     user.resetTokenExpiry = null;
 
     await user.save();
+
+    // Revoke all active sessions on password reset
+    await Session.updateMany({ user: user._id, isRevoked: false }, { $set: { isRevoked: true } });
 
     res.status(200).json({ msg: 'Password reset successful' });
 
@@ -451,7 +474,163 @@ router.put('/password', async (req, res) => {
 
     await user.save();
 
+    // Revoke all active sessions on password change
+    await Session.updateMany({ user: user._id, isRevoked: false }, { $set: { isRevoked: true } });
+
     res.json({ msg: 'Password updated successfully' });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+// Refresh access token using rotating refresh token
+router.post('/refresh', async (req, res) => {
+  try {
+    const { refreshToken } = req.body;
+    if (!refreshToken) {
+      return res.status(400).json({ msg: 'Refresh token is required' });
+    }
+
+    const session = await Session.findOne({
+      refreshTokenHash: hashToken(refreshToken),
+      isRevoked: false,
+      expiresAt: { $gt: new Date() },
+    });
+
+    if (!session) {
+      return res.status(401).json({ msg: 'Invalid or expired refresh token' });
+    }
+
+    const user = await User.findById(session.user);
+    if (!user || user.isActive === false) {
+      return res.status(401).json({ msg: 'Account is deactivated' });
+    }
+
+    // Rotate refresh token
+    const newRefreshToken = crypto.randomBytes(32).toString('hex');
+    session.refreshTokenHash = hashToken(newRefreshToken);
+    session.lastUsedAt = new Date();
+    await session.save();
+
+    const accessToken = jwt.sign(
+      {
+        user: {
+          id: user.id,
+          role: user.role,
+          organizationId: user.organizationId || null,
+          permissions: user.permissions || [],
+          sessionId: session._id,
+        },
+      },
+      process.env.JWT_SECRET,
+      { expiresIn: process.env.JWT_ACCESS_EXPIRE || '15m' }
+    );
+
+    res.json({ token: accessToken, refreshToken: newRefreshToken });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+// Logout & revoke current session
+router.post('/logout', auth, async (req, res) => {
+  try {
+    if (req.user.sessionId) {
+      await Session.findByIdAndUpdate(req.user.sessionId, { $set: { isRevoked: true } });
+    } else if (req.body?.refreshToken) {
+      await Session.findOneAndUpdate(
+        { refreshTokenHash: hashToken(req.body.refreshToken), user: req.user.id },
+        { $set: { isRevoked: true } }
+      );
+    }
+    res.json({ msg: 'Logged out successfully' });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+// List active sessions/devices for current user
+router.get('/sessions', auth, async (req, res) => {
+  try {
+    const sessions = await Session.find({
+      user: req.user.id,
+      isRevoked: false,
+      expiresAt: { $gt: new Date() },
+    })
+      .select('userAgent ip lastUsedAt createdAt expiresAt')
+      .sort({ lastUsedAt: -1 });
+    res.json(sessions);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+// Revoke a specific session/device
+router.delete('/sessions/:id', auth, async (req, res) => {
+  try {
+    const session = await Session.findOneAndUpdate(
+      { _id: req.params.id, user: req.user.id },
+      { $set: { isRevoked: true } },
+      { new: true }
+    );
+    if (!session) return res.status(404).json({ msg: 'Session not found' });
+    res.json({ msg: 'Session revoked' });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+// Send / resend email verification link
+router.post('/resend-verification', auth, async (req, res) => {
+  try {
+    const user = await User.findById(req.user.id);
+    if (!user) return res.status(404).json({ msg: 'User not found' });
+    if (user.isEmailVerified) return res.status(400).json({ msg: 'Email is already verified' });
+
+    const rawToken = crypto.randomBytes(24).toString('hex');
+    user.emailVerificationToken = hashToken(rawToken);
+    user.emailVerificationExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    await user.save();
+
+    const verifyUrl = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/verify-email?token=${rawToken}`;
+    if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
+      await transporter.sendMail({
+        from: process.env.SMTP_USER,
+        to: user.email,
+        subject: 'Verify your Prodify CRM email',
+        html: `<p>Click <a href="${verifyUrl}">here</a> to verify your email address.</p>`,
+      });
+    }
+
+    res.json({ msg: 'Verification email sent' });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+// Verify email token
+router.get('/verify-email/:token', async (req, res) => {
+  try {
+    const user = await User.findOne({
+      emailVerificationToken: hashToken(req.params.token),
+      emailVerificationExpiry: { $gt: new Date() },
+    });
+    if (!user) {
+      return res.status(400).json({ msg: 'Invalid or expired verification token' });
+    }
+
+    user.isEmailVerified = true;
+    user.emailVerificationToken = null;
+    user.emailVerificationExpiry = null;
+    await user.save();
+
+    res.json({ msg: 'Email verified successfully' });
   } catch (err) {
     console.error(err.message);
     res.status(500).send('Server error');

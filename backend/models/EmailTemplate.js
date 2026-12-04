@@ -1,7 +1,8 @@
 const mongoose = require('mongoose');
 
 const emailTemplateSchema = new mongoose.Schema({
-  name: { type: String, required: true, unique: true },
+  organizationId: { type: mongoose.Schema.Types.ObjectId, ref: 'Organization', index: true, default: null },
+  name: { type: String, required: true },
   subject: { type: String, required: true },
   body: { type: String, required: true }, // HTML stored here
   variables: [{ type: String }], // e.g. ['{{customerName}}', '{{invoiceNumber}}']

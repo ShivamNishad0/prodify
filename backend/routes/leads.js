@@ -1,10 +1,11 @@
 const express = require('express');
 const auth = require('../middleware/auth');
+const { authorizePermissions } = require('../middleware/roleAuth');
 const Lead = require('../models/Lead');
 const Customer = require('../models/Customer');
 const Account = require('../models/Account');
 const Deal = require('../models/Deal');
-const { logActivity, notifyUser, scopeToOrg, recordAudit } = require('../utils/crmAutomation');
+const { logActivity, notifyUser, scopeToOrg, scopeRecordAccess, recordAudit } = require('../utils/crmAutomation');
 
 const FREE_EMAIL_DOMAINS = new Set(['gmail.com', 'yahoo.com', 'hotmail.com', 'outlook.com', 'icloud.com']);
 
@@ -30,10 +31,10 @@ function calculateLeadScore({ email, company, phone, source, status }) {
 const router = express.Router();
 
 // Get all leads with filters (supports optional ?page=&limit=&search=)
-router.get('/', auth, async (req, res) => {
+router.get('/', [auth, authorizePermissions('leads.read')], async (req, res) => {
   try {
     const { status, source, assignedTo, search, page, limit } = req.query;
-    let query = {};
+    let query = scopeRecordAccess(req, {}, 'assignedTo');
     if (status) query.status = status;
     if (source) query.source = source;
     if (assignedTo) query.assignedTo = assignedTo;
@@ -63,9 +64,9 @@ router.get('/', auth, async (req, res) => {
 });
 
 // Get single lead
-router.get('/:id', auth, async (req, res) => {
+router.get('/:id', [auth, authorizePermissions('leads.read')], async (req, res) => {
   try {
-    const lead = await Lead.findById(req.params.id).populate('assignedTo', 'name email').populate('convertedToCustomer', 'name');
+    const lead = await Lead.findOne(scopeRecordAccess(req, { _id: req.params.id }, 'assignedTo')).populate('assignedTo', 'name email').populate('convertedToCustomer', 'name');
     if (!lead) {
       return res.status(404).json({ msg: 'Lead not found' });
     }
@@ -77,7 +78,7 @@ router.get('/:id', auth, async (req, res) => {
 });
 
 // Create lead
-router.post('/', auth, async (req, res) => {
+router.post('/', [auth, authorizePermissions('leads.create')], async (req, res) => {
   try {
     const { name, email, phone, company, source, status, score, assignedTo, notes } = req.body;
     const computedScore = score !== undefined && score !== null && score !== ''
@@ -106,15 +107,15 @@ router.post('/', auth, async (req, res) => {
 });
 
 // Update lead
-router.put('/:id', auth, async (req, res) => {
+router.put('/:id', [auth, authorizePermissions('leads.update')], async (req, res) => {
   try {
     const { name, email, phone, company, source, status, score, assignedTo, notes } = req.body;
     const computedScore = score !== undefined && score !== null && score !== ''
       ? Number(score)
       : calculateLeadScore({ email, company, phone, source, status });
 
-    const lead = await Lead.findByIdAndUpdate(
-      req.params.id,
+    const lead = await Lead.findOneAndUpdate(
+      scopeRecordAccess(req, { _id: req.params.id }, 'assignedTo'),
       { name, email, phone, company, source, status, score: computedScore, assignedTo, notes, updatedAt: Date.now() },
       { new: true }
     );
@@ -129,9 +130,9 @@ router.put('/:id', auth, async (req, res) => {
 });
 
 // Delete lead
-router.delete('/:id', auth, async (req, res) => {
+router.delete('/:id', [auth, authorizePermissions('leads.delete')], async (req, res) => {
   try {
-    const lead = await Lead.findByIdAndDelete(req.params.id);
+    const lead = await Lead.findOneAndDelete(scopeRecordAccess(req, { _id: req.params.id }, 'assignedTo'));
     if (!lead) {
       return res.status(404).json({ msg: 'Lead not found' });
     }
@@ -143,9 +144,9 @@ router.delete('/:id', auth, async (req, res) => {
 });
 
 // Convert lead to customer (and optionally create an initial Deal)
-router.post('/:id/convert', auth, async (req, res) => {
+router.post('/:id/convert', [auth, authorizePermissions('leads.update', 'customers.create')], async (req, res) => {
   try {
-    const lead = await Lead.findById(req.params.id);
+    const lead = await Lead.findOne(scopeToOrg(req, { _id: req.params.id }));
     if (!lead) {
       return res.status(404).json({ msg: 'Lead not found' });
     }

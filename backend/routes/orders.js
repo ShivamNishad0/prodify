@@ -1,23 +1,25 @@
 const express = require('express');
 const auth = require('../middleware/auth');
+const { authorizePermissions } = require('../middleware/roleAuth');
 const Order = require('../models/Order');
 const Product = require('../models/Product');
 const Inventory = require('../models/Inventory');
 const Invoice = require('../models/Invoice');
-const { logActivity, notifyUser } = require('../utils/crmAutomation');
+const Customer = require('../models/Customer');
+const { logActivity, notifyUser, scopeToOrg, assertSameTenant } = require('../utils/crmAutomation');
 
 const router = express.Router();
 
 /**
  * Resolve product prices from DB and compute authoritative order items & totalAmount.
  */
-async function calculateOrderTotals(rawItems, { checkStock = false } = {}) {
+async function calculateOrderTotals(req, rawItems, { checkStock = false } = {}) {
   if (!Array.isArray(rawItems) || rawItems.length === 0) {
     throw Object.assign(new Error('Order must contain at least one item'), { status: 400 });
   }
 
   const productIds = rawItems.map((item) => item.product);
-  const products = await Product.find({ _id: { $in: productIds } });
+  const products = await Product.find(scopeToOrg(req, { _id: { $in: productIds } }));
   const productMap = new Map(products.map((p) => [p._id.toString(), p]));
 
   let totalAmount = 0;
@@ -75,10 +77,10 @@ async function adjustStockForOrder(items, direction, reason, userId) {
 }
 
 // Get all orders (supports optional ?page=&limit=&status=)
-router.get('/', auth, async (req, res) => {
+router.get('/', [auth, authorizePermissions('orders.read')], async (req, res) => {
   try {
     const { status, customer, page, limit } = req.query;
-    const query = {};
+    const query = scopeToOrg(req, {});
     if (status) query.status = status;
     if (customer) query.customer = customer;
 
@@ -106,9 +108,9 @@ router.get('/', auth, async (req, res) => {
 });
 
 // Get order by ID
-router.get('/:id', auth, async (req, res) => {
+router.get('/:id', [auth, authorizePermissions('orders.read')], async (req, res) => {
   try {
-    const order = await Order.findById(req.params.id)
+    const order = await Order.findOne(scopeToOrg(req, { _id: req.params.id }))
       .populate('customer', 'name email')
       .populate('items.product', 'name price');
     if (!order) {
@@ -122,14 +124,16 @@ router.get('/:id', auth, async (req, res) => {
 });
 
 // Create order
-router.post('/', auth, async (req, res) => {
+router.post('/', [auth, authorizePermissions('orders.create')], async (req, res) => {
   try {
     const { customer, items, shippingAddress } = req.body;
-    const { normalizedItems, totalAmount } = await calculateOrderTotals(items, { checkStock: true });
+    await assertSameTenant(req, Customer, customer, 'Customer');
+    const { normalizedItems, totalAmount } = await calculateOrderTotals(req, items, { checkStock: true });
 
     const orderItems = normalizedItems.map(({ product, quantity, price }) => ({ product, quantity, price }));
 
     const order = new Order({
+      organizationId: req.organizationId || null,
       customer,
       items: orderItems,
       totalAmount,
@@ -144,6 +148,7 @@ router.post('/', auth, async (req, res) => {
     const dueDate = new Date();
     dueDate.setDate(dueDate.getDate() + 14);
     await Invoice.create({
+      organizationId: req.organizationId || null,
       customer,
       order: order._id,
       items: normalizedItems.map((i) => ({
@@ -183,24 +188,25 @@ router.post('/', auth, async (req, res) => {
 });
 
 // Update order
-router.put('/:id', auth, async (req, res) => {
+router.put('/:id', [auth, authorizePermissions('orders.update')], async (req, res) => {
   try {
-    const existingOrder = await Order.findById(req.params.id);
+    const existingOrder = await Order.findOne(scopeToOrg(req, { _id: req.params.id }));
     if (!existingOrder) {
       return res.status(404).json({ msg: 'Order not found' });
     }
 
     const { customer, items, status, shippingAddress } = req.body;
+    if (customer) await assertSameTenant(req, Customer, customer, 'Customer');
     const updateData = { customer, status, shippingAddress, updatedAt: Date.now() };
 
     if (items !== undefined) {
-      const { normalizedItems, totalAmount } = await calculateOrderTotals(items);
+      const { normalizedItems, totalAmount } = await calculateOrderTotals(req, items);
       updateData.items = normalizedItems.map(({ product, quantity, price }) => ({ product, quantity, price }));
       updateData.totalAmount = totalAmount;
     }
 
-    const order = await Order.findByIdAndUpdate(
-      req.params.id,
+    const order = await Order.findOneAndUpdate(
+      scopeToOrg(req, { _id: req.params.id }),
       updateData,
       { new: true }
     );
@@ -231,9 +237,9 @@ router.put('/:id', auth, async (req, res) => {
 });
 
 // Delete order
-router.delete('/:id', auth, async (req, res) => {
+router.delete('/:id', [auth, authorizePermissions('orders.delete')], async (req, res) => {
   try {
-    const order = await Order.findByIdAndDelete(req.params.id);
+    const order = await Order.findOneAndDelete(scopeToOrg(req, { _id: req.params.id }));
     if (!order) {
       return res.status(404).json({ msg: 'Order not found' });
     }

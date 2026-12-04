@@ -1,15 +1,16 @@
 const express = require('express');
 const auth = require('../middleware/auth');
+const { authorizePermissions } = require('../middleware/roleAuth');
 const Deal = require('../models/Deal');
 const Contract = require('../models/Contract');
-const { logActivity, notifyUser, scopeToOrg, recordAudit } = require('../utils/crmAutomation');
+const { logActivity, notifyUser, scopeToOrg, scopeRecordAccess, recordAudit } = require('../utils/crmAutomation');
 
 const router = express.Router();
 
 // Get pipeline summary
-router.get('/pipeline/summary', auth, async (req, res) => {
+router.get('/pipeline/summary', [auth, authorizePermissions('deals.read')], async (req, res) => {
   try {
-    const deals = await Deal.find(scopeToOrg(req, { isDeleted: { $ne: true } }));
+    const deals = await Deal.find(scopeRecordAccess(req, { isDeleted: { $ne: true } }, 'assignedTo'));
     
     let totalValue = 0;
     let weightedForecast = 0;
@@ -45,10 +46,10 @@ router.get('/pipeline/summary', auth, async (req, res) => {
 });
 
 // Get all deals (supports optional ?page=&limit=&search=)
-router.get('/', auth, async (req, res) => {
+router.get('/', [auth, authorizePermissions('deals.read')], async (req, res) => {
   try {
     const { stage, assignedTo, search, includeDeleted, page, limit } = req.query;
-    let query = scopeToOrg(req, includeDeleted === 'true' ? {} : { isDeleted: { $ne: true } });
+    let query = scopeRecordAccess(req, includeDeleted === 'true' ? {} : { isDeleted: { $ne: true } }, 'assignedTo');
     if (stage) query.stage = stage;
     if (assignedTo) query.assignedTo = assignedTo;
     if (search) query.title = { $regex: search, $options: 'i' };
@@ -77,9 +78,9 @@ router.get('/', auth, async (req, res) => {
 });
 
 // Get single deal
-router.get('/:id', auth, async (req, res) => {
+router.get('/:id', [auth, authorizePermissions('deals.read')], async (req, res) => {
   try {
-    const deal = await Deal.findById(req.params.id)
+    const deal = await Deal.findOne(scopeRecordAccess(req, { _id: req.params.id }, 'assignedTo'))
       .populate('customer', 'name email address')
       .populate('lead', 'name company')
       .populate('assignedTo', 'name email')
@@ -93,7 +94,7 @@ router.get('/:id', auth, async (req, res) => {
 });
 
 // Create deal
-router.post('/', auth, async (req, res) => {
+router.post('/', [auth, authorizePermissions('deals.create')], async (req, res) => {
   try {
     const dealData = { ...req.body, organizationId: req.organizationId || null };
     const deal = new Deal(dealData);
@@ -127,13 +128,14 @@ router.post('/', auth, async (req, res) => {
 });
 
 // Update deal
-router.put('/:id', auth, async (req, res) => {
+router.put('/:id', [auth, authorizePermissions('deals.update')], async (req, res) => {
   try {
-    const existingDeal = await Deal.findById(req.params.id);
+    const existingDeal = await Deal.findOne(scopeRecordAccess(req, { _id: req.params.id }, 'assignedTo'));
     if (!existingDeal) return res.status(404).json({ msg: 'Deal not found' });
 
-    const updateData = { ...req.body, updatedAt: Date.now() };
-    const deal = await Deal.findByIdAndUpdate(req.params.id, updateData, { new: true });
+    const { organizationId, ...cleanDealBody } = req.body;
+    const updateData = { ...cleanDealBody, updatedAt: Date.now() };
+    const deal = await Deal.findOneAndUpdate(scopeToOrg(req, { _id: req.params.id }), updateData, { new: true });
 
     if (req.body.stage && req.body.stage !== existingDeal.stage) {
       if (deal.customer) {
@@ -188,14 +190,15 @@ router.put('/:id', auth, async (req, res) => {
 });
 
 // Soft-delete deal
-router.delete('/:id', auth, async (req, res) => {
+router.delete('/:id', [auth, authorizePermissions('deals.delete')], async (req, res) => {
   try {
-    const deal = await Deal.findByIdAndUpdate(
-      req.params.id,
+    const deal = await Deal.findOneAndUpdate(
+      scopeToOrg(req, { _id: req.params.id }),
       { isDeleted: true, deletedAt: new Date() },
       { new: true }
     );
     if (!deal) return res.status(404).json({ msg: 'Deal not found' });
+    await recordAudit({ action: 'DELETE', entity: 'Deal', entityId: deal._id, details: `Archived deal "${deal.title}"`, req });
     res.json({ msg: 'Deal archived' });
   } catch (err) {
     console.error(err.message);
@@ -204,14 +207,15 @@ router.delete('/:id', auth, async (req, res) => {
 });
 
 // Restore soft-deleted deal
-router.put('/:id/restore', auth, async (req, res) => {
+router.put('/:id/restore', [auth, authorizePermissions('deals.update')], async (req, res) => {
   try {
-    const deal = await Deal.findByIdAndUpdate(
-      req.params.id,
+    const deal = await Deal.findOneAndUpdate(
+      scopeToOrg(req, { _id: req.params.id }),
       { isDeleted: false, deletedAt: null },
       { new: true }
     );
     if (!deal) return res.status(404).json({ msg: 'Deal not found' });
+    await recordAudit({ action: 'RESTORE', entity: 'Deal', entityId: deal._id, details: `Restored deal "${deal.title}"`, req });
     res.json(deal);
   } catch (err) {
     console.error(err.message);

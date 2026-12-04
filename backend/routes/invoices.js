@@ -1,15 +1,18 @@
 const express = require('express');
 const auth = require('../middleware/auth');
+const { authorizePermissions } = require('../middleware/roleAuth');
 const Invoice = require('../models/Invoice');
+const Customer = require('../models/Customer');
 const PDFDocument = require('pdfkit');
+const { scopeToOrg, sanitizeTenantBody, assertSameTenant } = require('../utils/crmAutomation');
 
 const router = express.Router();
 
 // Get all
-router.get('/', auth, async (req, res) => {
+router.get('/', [auth, authorizePermissions('invoices.read')], async (req, res) => {
   try {
     const { status, customer, startDate, endDate, includeDeleted } = req.query;
-    let query = includeDeleted === 'true' ? {} : { isDeleted: { $ne: true } };
+    let query = scopeToOrg(req, includeDeleted === 'true' ? {} : { isDeleted: { $ne: true } });
     if (status) query.status = status;
     if (customer) query.customer = customer;
     if (startDate && endDate) query.createdAt = { $gte: new Date(startDate), $lte: new Date(endDate) };
@@ -23,9 +26,9 @@ router.get('/', auth, async (req, res) => {
 });
 
 // Get single
-router.get('/:id', auth, async (req, res) => {
+router.get('/:id', [auth, authorizePermissions('invoices.read')], async (req, res) => {
   try {
-    const invoice = await Invoice.findById(req.params.id).populate('customer', 'name email address phone');
+    const invoice = await Invoice.findOne(scopeToOrg(req, { _id: req.params.id })).populate('customer', 'name email address phone');
     if (!invoice) return res.status(404).json({ msg: 'Invoice not found' });
     res.json(invoice);
   } catch (err) {
@@ -35,9 +38,14 @@ router.get('/:id', auth, async (req, res) => {
 });
 
 // Create
-router.post('/', auth, async (req, res) => {
+router.post('/', [auth, authorizePermissions('invoices.create')], async (req, res) => {
   try {
-    const invoice = new Invoice(req.body);
+    const cleanBody = sanitizeTenantBody(req.body);
+    if (cleanBody.customer) await assertSameTenant(req, Customer, cleanBody.customer, 'Customer');
+    const invoice = new Invoice({
+      ...cleanBody,
+      organizationId: req.organizationId || null,
+    });
     // Calc totals
     invoice.subtotal = invoice.items.reduce((sum, item) => sum + (item.qty * item.unitPrice), 0);
     invoice.taxAmount = invoice.subtotal * (invoice.taxRate / 100);
@@ -47,20 +55,21 @@ router.post('/', auth, async (req, res) => {
     res.json(invoice);
   } catch (err) {
     console.error(err.message);
+    if (err.status) return res.status(err.status).json({ msg: err.message });
     res.status(500).send('Server error');
   }
 });
 
 // Update
-router.put('/:id', auth, async (req, res) => {
+router.put('/:id', [auth, authorizePermissions('invoices.update')], async (req, res) => {
   try {
-    const updates = req.body;
+    const updates = sanitizeTenantBody(req.body);
     if (updates.items) {
       updates.subtotal = updates.items.reduce((sum, item) => sum + (item.qty * item.unitPrice), 0);
       updates.taxAmount = updates.subtotal * ((updates.taxRate || 0) / 100);
       updates.totalAmount = updates.subtotal + updates.taxAmount - (updates.discount || 0);
     }
-    const invoice = await Invoice.findByIdAndUpdate(req.params.id, updates, { new: true });
+    const invoice = await Invoice.findOneAndUpdate(scopeToOrg(req, { _id: req.params.id }), updates, { new: true });
     if (!invoice) return res.status(404).json({ msg: 'Invoice not found' });
     res.json(invoice);
   } catch (err) {
@@ -70,9 +79,9 @@ router.put('/:id', auth, async (req, res) => {
 });
 
 // Mark Sent
-router.put('/:id/send', auth, async (req, res) => {
+router.put('/:id/send', [auth, authorizePermissions('invoices.update')], async (req, res) => {
   try {
-    const invoice = await Invoice.findByIdAndUpdate(req.params.id, { status: 'sent', sentAt: Date.now() }, { new: true });
+    const invoice = await Invoice.findOneAndUpdate(scopeToOrg(req, { _id: req.params.id }), { status: 'sent', sentAt: Date.now() }, { new: true });
     res.json(invoice);
   } catch (err) {
     console.error(err.message);
@@ -81,9 +90,9 @@ router.put('/:id/send', auth, async (req, res) => {
 });
 
 // Mark Paid
-router.put('/:id/paid', auth, async (req, res) => {
+router.put('/:id/paid', [auth, authorizePermissions('invoices.update')], async (req, res) => {
   try {
-    const invoice = await Invoice.findByIdAndUpdate(req.params.id, { status: 'paid', paidAt: Date.now() }, { new: true });
+    const invoice = await Invoice.findOneAndUpdate(scopeToOrg(req, { _id: req.params.id }), { status: 'paid', paidAt: Date.now() }, { new: true });
     res.json(invoice);
   } catch (err) {
     console.error(err.message);
@@ -92,9 +101,9 @@ router.put('/:id/paid', auth, async (req, res) => {
 });
 
 // Soft-delete Draft
-router.delete('/:id', auth, async (req, res) => {
+router.delete('/:id', [auth, authorizePermissions('invoices.delete')], async (req, res) => {
   try {
-    const invoice = await Invoice.findById(req.params.id);
+    const invoice = await Invoice.findOne(scopeToOrg(req, { _id: req.params.id }));
     if (!invoice) return res.status(404).json({ msg: 'Invoice not found' });
     if (invoice.status !== 'draft') return res.status(400).json({ msg: 'Only draft invoices can be deleted' });
     
@@ -109,10 +118,10 @@ router.delete('/:id', auth, async (req, res) => {
 });
 
 // Restore soft-deleted invoice
-router.put('/:id/restore', auth, async (req, res) => {
+router.put('/:id/restore', [auth, authorizePermissions('invoices.update')], async (req, res) => {
   try {
-    const invoice = await Invoice.findByIdAndUpdate(
-      req.params.id,
+    const invoice = await Invoice.findOneAndUpdate(
+      scopeToOrg(req, { _id: req.params.id }),
       { isDeleted: false, deletedAt: null },
       { new: true }
     );
@@ -125,9 +134,9 @@ router.put('/:id/restore', auth, async (req, res) => {
 });
 
 // Generate PDF
-router.get('/:id/pdf', auth, async (req, res) => {
+router.get('/:id/pdf', [auth, authorizePermissions('invoices.read')], async (req, res) => {
   try {
-    const invoice = await Invoice.findById(req.params.id).populate('customer', 'name email address');
+    const invoice = await Invoice.findOne(scopeToOrg(req, { _id: req.params.id })).populate('customer', 'name email address');
     if (!invoice) return res.status(404).json({ msg: 'Invoice not found' });
 
     const doc = new PDFDocument({ margin: 50 });

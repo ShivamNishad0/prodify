@@ -93,9 +93,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const login = async (email: string, password: string) => {
         try {
             const response = await apiClient.post('/auth/login', { email, password });
-            const { token: newToken, user: userData } = response.data;
+            const { token: newToken, refreshToken: newRefreshToken, user: userData } = response.data;
 
             setToken(newToken);
+            if (newRefreshToken && typeof window !== 'undefined') {
+                localStorage.setItem('refreshToken', newRefreshToken);
+            }
             setUser(userData);
             setAuthMethod('local');
             localStorage.setItem('userType', 'admin');
@@ -167,16 +170,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         try {
             if (authMethod === 'keycloak' && keycloak) {
                 await keycloak.logout({ redirectUri: window.location.origin });
+            } else if (typeof window !== 'undefined') {
+                const refreshToken = localStorage.getItem('refreshToken');
+                if (token) {
+                    await apiClient.post('/auth/logout', { refreshToken }).catch(() => {});
+                }
             }
         } catch (err) {
-            console.error('Keycloak logout error:', err);
+            console.error('Logout error:', err);
         }
 
         setToken(null);
         setUser(null);
         setAuthMethod('local');
-        localStorage.removeItem('userType');
-    }, [authMethod]);
+        if (typeof window !== 'undefined') {
+            localStorage.removeItem('refreshToken');
+            localStorage.removeItem('userType');
+        }
+    }, [authMethod, token]);
 
     const getToken = useCallback(async () => {
         if (authMethod === 'keycloak' && keycloak) {
