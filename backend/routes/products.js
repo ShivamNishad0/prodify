@@ -1,6 +1,6 @@
 const express = require('express');
 const auth = require('../middleware/auth');
-const adminAuth = require('../middleware/adminAuth');
+const { authorizePermissions } = require('../middleware/roleAuth');
 const Product = require('../models/Product');
 const { scopeToOrg } = require('../utils/crmAutomation');
 const {
@@ -20,12 +20,13 @@ const upload = createUploader({
 });
 
 // Get all products
-router.get('/', auth, async (req, res) => {
+router.get('/', [auth, authorizePermissions('products.read')], async (req, res) => {
   try {
     const {
       page = 1,
       limit = 20,
       category,
+      brand,
       status,
       search,
       sortBy = 'createdAt',
@@ -35,6 +36,7 @@ router.get('/', auth, async (req, res) => {
     const query = {};
 
     if (category) query.category = category;
+    if (brand) query.brand = brand;
     if (status) query.status = status;
     if (search) {
       query.$or = [
@@ -94,7 +96,7 @@ router.get('/:id', auth, async (req, res) => {
 });
 
 // Create product
-router.post('/', adminAuth, upload.single('photo'), async (req, res) => {
+router.post('/', [auth, authorizePermissions('products.create')], upload.single('photo'), async (req, res) => {
   try {
     const {
       title,
@@ -121,7 +123,10 @@ router.post('/', adminAuth, upload.single('photo'), async (req, res) => {
       vendorName,
       vendorEmail,
       vendorPhone,
-      specifications
+      specifications,
+      taxRate,
+      hsnCode,
+      variants
     } = req.body;
 
     // Check for duplicate SKU
@@ -141,7 +146,10 @@ router.post('/', adminAuth, upload.single('photo'), async (req, res) => {
       quantity: parseInt(quantity),
       category,
       subcategory: subcategory || '',
-      sku: sku || '',
+      sku: sku || undefined,
+      taxRate: taxRate ? parseFloat(taxRate) : 0,
+      hsnCode: hsnCode || '',
+      variants: variants ? (typeof variants === 'string' ? JSON.parse(variants) : variants) : [],
       barcode: barcode || '',
       brand: brand || '',
       color: color || '',
@@ -185,7 +193,7 @@ router.post('/', adminAuth, upload.single('photo'), async (req, res) => {
 });
 
 // Update product
-router.put('/:id', adminAuth, upload.single('photo'), async (req, res) => {
+router.put('/:id', [auth, authorizePermissions('products.update')], upload.single('photo'), async (req, res) => {
   try {
     const {
       title,
@@ -232,7 +240,10 @@ router.put('/:id', adminAuth, upload.single('photo'), async (req, res) => {
       quantity: parseInt(quantity),
       category,
       subcategory: subcategory || '',
-      sku: sku || '',
+      sku: sku || undefined,
+      taxRate: taxRate ? parseFloat(taxRate) : 0,
+      hsnCode: hsnCode || '',
+      variants: variants ? (typeof variants === 'string' ? JSON.parse(variants) : variants) : [],
       barcode: barcode || '',
       brand: brand || '',
       color: color || '',
@@ -287,7 +298,7 @@ router.put('/:id', adminAuth, upload.single('photo'), async (req, res) => {
 });
 
 // Delete product
-router.delete('/:id', adminAuth, async (req, res) => {
+router.delete('/:id', [auth, authorizePermissions('products.delete')], async (req, res) => {
   try {
     const product = await Product.findOne(scopeToOrg(req, { _id: req.params.id }));
 
@@ -308,23 +319,81 @@ router.delete('/:id', adminAuth, async (req, res) => {
   }
 });
 
-// Get product categories
-router.get('/meta/categories', auth, async (req, res) => {
+// Add product variant
+router.post('/:id/variants', [auth, authorizePermissions('products.update')], async (req, res) => {
   try {
-    const categories = await Product.distinct('category');
-    res.json(categories);
+    const { sku, name, attributes, price, discountPrice, quantity, barcode } = req.body;
+    if (!sku || !name) return res.status(400).json({ msg: 'Variant sku and name are required' });
+
+    const product = await Product.findOne(scopeToOrg(req, { _id: req.params.id }));
+    if (!product) return res.status(404).json({ msg: 'Product not found' });
+
+    if (product.variants.some((v) => v.sku === sku)) {
+      return res.status(400).json({ msg: 'Variant SKU already exists on this product' });
+    }
+
+    product.variants.push({
+      sku,
+      name,
+      attributes: attributes || {},
+      price: price !== undefined ? Number(price) : product.price,
+      discountPrice: discountPrice !== undefined ? Number(discountPrice) : 0,
+      quantity: quantity !== undefined ? Number(quantity) : 0,
+      barcode: barcode || '',
+    });
+    await product.save();
+    res.status(201).json(product);
   } catch (err) {
     console.error(err.message);
     res.status(500).send('Server error');
   }
 });
 
-// Get low stock products
-router.get('/meta/low-stock', auth, async (req, res) => {
+// Delete product variant
+router.delete('/:id/variants/:variantId', [auth, authorizePermissions('products.update')], async (req, res) => {
   try {
-    const products = await Product.find({
-      $expr: { $lte: ['$quantity', 10] }
-    }).sort({ quantity: 1 });
+    const product = await Product.findOne(scopeToOrg(req, { _id: req.params.id }));
+    if (!product) return res.status(404).json({ msg: 'Product not found' });
+
+    product.variants = product.variants.filter((v) => String(v._id) !== req.params.variantId);
+    await product.save();
+    res.json(product);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+// Get product categories (tenant-scoped)
+router.get('/meta/categories', [auth, authorizePermissions('products.read')], async (req, res) => {
+  try {
+    const categories = await Product.distinct('category', scopeToOrg(req, {}));
+    res.json(categories.filter(Boolean));
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+// Get product brands (tenant-scoped)
+router.get('/meta/brands', [auth, authorizePermissions('products.read')], async (req, res) => {
+  try {
+    const brands = await Product.distinct('brand', scopeToOrg(req, {}));
+    res.json(brands.filter(Boolean));
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+// Get low stock products (tenant-scoped)
+router.get('/meta/low-stock', [auth, authorizePermissions('products.read')], async (req, res) => {
+  try {
+    const products = await Product.find(
+      scopeToOrg(req, {
+        $expr: { $lte: ['$quantity', 10] }
+      })
+    ).sort({ quantity: 1 });
     res.json(products);
   } catch (err) {
     console.error(err.message);
@@ -332,17 +401,20 @@ router.get('/meta/low-stock', auth, async (req, res) => {
   }
 });
 
-// Bulk update stock
-router.post('/bulk/stock', adminAuth, async (req, res) => {
+// Bulk update stock (tenant-scoped)
+router.post('/bulk/stock', [auth, authorizePermissions('products.update')], async (req, res) => {
   try {
     const { updates } = req.body; // Array of { id, quantity }
+    if (!Array.isArray(updates) || updates.length === 0) {
+      return res.status(400).json({ msg: 'updates array is required' });
+    }
 
     const bulkOps = updates.map(update => ({
       updateOne: {
-        filter: { _id: update.id },
-        update: { 
-          $set: { 
-            quantity: update.quantity,
+        filter: scopeToOrg(req, { _id: update.id }),
+        update: {
+          $set: {
+            quantity: Math.max(0, Number(update.quantity) || 0),
             updatedAt: Date.now()
           }
         }

@@ -37,9 +37,31 @@ const productSchema = new mongoose.Schema({
   },
   sku: {
     type: String,
-    unique: true,
-    sparse: true
+    trim: true,
   },
+  taxRate: {
+    type: Number,
+    default: 0,
+    min: 0,
+    max: 100
+  },
+  hsnCode: {
+    type: String,
+    default: ''
+  },
+  variants: [{
+    sku: { type: String, required: true, trim: true },
+    name: { type: String, required: true, trim: true },
+    attributes: {
+      color: { type: String, default: '' },
+      size: { type: String, default: '' },
+      material: { type: String, default: '' },
+    },
+    price: { type: Number, min: 0 },
+    discountPrice: { type: Number, default: 0, min: 0 },
+    quantity: { type: Number, default: 0, min: 0 },
+    barcode: { type: String, default: '' },
+  }],
   barcode: {
     type: String,
     default: ''
@@ -164,7 +186,8 @@ productSchema.pre('save', function () {
   this.updatedAt = Date.now();
 });
 
-// Index for better search performance
+// Index for better search performance & tenant-scoped SKU uniqueness
+productSchema.index({ organizationId: 1, sku: 1 }, { unique: true, sparse: true });
 productSchema.index({ title: 'text', description: 'text', tags: 'text' });
 
 module.exports = mongoose.model('Product', productSchema);

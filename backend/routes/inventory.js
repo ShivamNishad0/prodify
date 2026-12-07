@@ -1,161 +1,580 @@
 const express = require('express');
 const auth = require('../middleware/auth');
+const { authorizePermissions } = require('../middleware/roleAuth');
 const Inventory = require('../models/Inventory');
 const Product = require('../models/Product');
-const { scopeToOrg, sanitizeTenantBody, assertSameTenant } = require('../utils/crmAutomation');
+const Warehouse = require('../models/Warehouse');
+const Supplier = require('../models/Supplier');
+const PurchaseOrder = require('../models/PurchaseOrder');
+const { scopeToOrg, sanitizeTenantBody, assertSameTenant, notifyUser } = require('../utils/crmAutomation');
 
 const router = express.Router();
 
-// Get low stock items
-router.get('/low-stock', auth, async (req, res) => {
+// ==========================================
+// Warehouses CRUD
+// ==========================================
+router.get('/warehouses', [auth, authorizePermissions('inventory.read')], async (req, res) => {
   try {
-    const inventory = await Inventory.find(scopeToOrg(req, {
-      $expr: { $lte: ["$quantity", "$reorderPoint"] }
-    })).populate('product', 'name');
-    res.json(inventory);
+    const warehouses = await Warehouse.find(scopeToOrg(req, {})).sort({ isDefault: -1, name: 1 });
+    res.json(warehouses);
   } catch (err) {
     console.error(err.message);
-    res.status(500).send('Server error');
+    res.status(500).json({ msg: 'Server error' });
   }
 });
 
-// Get all inventory items
-router.get('/', auth, async (req, res) => {
+router.post('/warehouses', [auth, authorizePermissions('inventory.create')], async (req, res) => {
   try {
-    const inventory = await Inventory.find(scopeToOrg(req, {})).populate('product', 'name');
-    res.json(inventory);
-  } catch (err) {
-    console.error(err.message);
-    res.status(500).send('Server error');
-  }
-});
-
-// Get inventory item by ID
-router.get('/:id', auth, async (req, res) => {
-  try {
-    const item = await Inventory.findOne(scopeToOrg(req, { _id: req.params.id })).populate('product', 'name');
-    if (!item) {
-      return res.status(404).json({ msg: 'Inventory item not found' });
+    const clean = sanitizeTenantBody(req.body);
+    if (!clean.name || !clean.code) {
+      return res.status(400).json({ msg: 'Warehouse name and code are required' });
     }
+    const warehouse = await Warehouse.create({
+      ...clean,
+      organizationId: req.organizationId || null,
+    });
+    res.status(201).json(warehouse);
+  } catch (err) {
+    console.error(err.message);
+    if (err.code === 11000) return res.status(400).json({ msg: 'Warehouse code already exists' });
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+router.put('/warehouses/:wId', [auth, authorizePermissions('inventory.update')], async (req, res) => {
+  try {
+    const clean = sanitizeTenantBody(req.body);
+    const warehouse = await Warehouse.findOneAndUpdate(
+      scopeToOrg(req, { _id: req.params.wId }),
+      { $set: clean },
+      { new: true }
+    );
+    if (!warehouse) return res.status(404).json({ msg: 'Warehouse not found' });
+    res.json(warehouse);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+router.delete('/warehouses/:wId', [auth, authorizePermissions('inventory.delete')], async (req, res) => {
+  try {
+    const warehouse = await Warehouse.findOneAndDelete(scopeToOrg(req, { _id: req.params.wId }));
+    if (!warehouse) return res.status(404).json({ msg: 'Warehouse not found' });
+    res.json({ msg: 'Warehouse deleted' });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+// ==========================================
+// Suppliers CRUD
+// ==========================================
+router.get('/suppliers', [auth, authorizePermissions('inventory.read')], async (req, res) => {
+  try {
+    const suppliers = await Supplier.find(scopeToOrg(req, {})).sort({ name: 1 });
+    res.json(suppliers);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+router.post('/suppliers', [auth, authorizePermissions('inventory.create')], async (req, res) => {
+  try {
+    const clean = sanitizeTenantBody(req.body);
+    if (!clean.name) return res.status(400).json({ msg: 'Supplier name is required' });
+    const supplier = await Supplier.create({
+      ...clean,
+      organizationId: req.organizationId || null,
+    });
+    res.status(201).json(supplier);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+router.put('/suppliers/:sId', [auth, authorizePermissions('inventory.update')], async (req, res) => {
+  try {
+    const clean = sanitizeTenantBody(req.body);
+    const supplier = await Supplier.findOneAndUpdate(
+      scopeToOrg(req, { _id: req.params.sId }),
+      { $set: clean },
+      { new: true }
+    );
+    if (!supplier) return res.status(404).json({ msg: 'Supplier not found' });
+    res.json(supplier);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+router.delete('/suppliers/:sId', [auth, authorizePermissions('inventory.delete')], async (req, res) => {
+  try {
+    const supplier = await Supplier.findOneAndDelete(scopeToOrg(req, { _id: req.params.sId }));
+    if (!supplier) return res.status(404).json({ msg: 'Supplier not found' });
+    res.json({ msg: 'Supplier deleted' });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+// ==========================================
+// Purchase Orders CRUD & Atomic Receive
+// ==========================================
+router.get('/purchase-orders', [auth, authorizePermissions('inventory.read')], async (req, res) => {
+  try {
+    const pos = await PurchaseOrder.find(scopeToOrg(req, {}))
+      .populate('supplier', 'name email phone')
+      .populate('warehouse', 'name code')
+      .populate('items.product', 'title sku')
+      .sort({ createdAt: -1 });
+    res.json(pos);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+router.post('/purchase-orders', [auth, authorizePermissions('inventory.create')], async (req, res) => {
+  try {
+    const clean = sanitizeTenantBody(req.body);
+    if (!clean.supplier || !Array.isArray(clean.items) || clean.items.length === 0) {
+      return res.status(400).json({ msg: 'supplier and at least one item are required' });
+    }
+    await assertSameTenant(req, Supplier, clean.supplier, 'Supplier');
+    if (clean.warehouse) await assertSameTenant(req, Warehouse, clean.warehouse, 'Warehouse');
+
+    let subtotal = 0;
+    for (const item of clean.items) {
+      await assertSameTenant(req, Product, item.product, 'Product');
+      subtotal += Number(item.orderedQuantity || 0) * Number(item.unitCost || 0);
+    }
+    const taxAmount = Number(clean.taxAmount || 0);
+    const totalAmount = subtotal + taxAmount;
+
+    const po = await PurchaseOrder.create({
+      ...clean,
+      organizationId: req.organizationId || null,
+      subtotal,
+      taxAmount,
+      totalAmount,
+      status: clean.status || 'ordered',
+      createdBy: req.user.id,
+    });
+    const populated = await PurchaseOrder.findById(po._id)
+      .populate('supplier', 'name')
+      .populate('warehouse', 'name code')
+      .populate('items.product', 'title sku');
+    res.status(201).json(populated);
+  } catch (err) {
+    console.error(err.message);
+    if (err.status) return res.status(err.status).json({ msg: err.message });
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+router.post('/purchase-orders/:poId/receive', [auth, authorizePermissions('inventory.update')], async (req, res) => {
+  try {
+    const po = await PurchaseOrder.findOne(scopeToOrg(req, { _id: req.params.poId }));
+    if (!po) return res.status(404).json({ msg: 'Purchase order not found' });
+    if (po.status === 'received' || po.status === 'cancelled') {
+      return res.status(400).json({ msg: `Purchase order is already ${po.status}` });
+    }
+
+    const receivedMap = new Map(
+      Array.isArray(req.body.items) ? req.body.items.map((i) => [String(i.product), Number(i.receivedQuantity || 0)]) : []
+    );
+
+    let allReceived = true;
+    for (const item of po.items) {
+      const remaining = item.orderedQuantity - item.receivedQuantity;
+      const toReceive = receivedMap.size > 0
+        ? Math.min(remaining, Math.max(0, receivedMap.get(String(item.product)) || 0))
+        : remaining;
+
+      if (toReceive > 0) {
+        item.receivedQuantity += toReceive;
+        // Atomic Product stock increment
+        await Product.findOneAndUpdate(
+          scopeToOrg(req, { _id: item.product }),
+          { $inc: { quantity: toReceive } }
+        );
+
+        // Atomic Inventory upsert/increment for PO warehouse
+        const invQuery = scopeToOrg(req, {
+          product: item.product,
+          warehouse: po.warehouse || null,
+          variantSku: item.variantSku || '',
+        });
+        await Inventory.findOneAndUpdate(
+          invQuery,
+          {
+            $inc: { quantity: toReceive },
+            $setOnInsert: {
+              organizationId: req.organizationId || null,
+              product: item.product,
+              warehouse: po.warehouse || null,
+              variantSku: item.variantSku || '',
+              supplierRef: po.supplier,
+            },
+            $push: {
+              history: {
+                type: 'in',
+                quantity: toReceive,
+                reason: `Received from ${po.poNumber}`,
+                referenceId: po.poNumber,
+                performedBy: req.user.id,
+              },
+            },
+          },
+          { upsert: true, new: true }
+        );
+      }
+
+      if (item.receivedQuantity < item.orderedQuantity) {
+        allReceived = false;
+      }
+    }
+
+    po.status = allReceived ? 'received' : 'partially_received';
+    if (allReceived) po.receivedAt = new Date();
+    await po.save();
+
+    const populated = await PurchaseOrder.findById(po._id)
+      .populate('supplier', 'name')
+      .populate('warehouse', 'name code')
+      .populate('items.product', 'title sku');
+    res.json(populated);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+// ==========================================
+// Atomic Warehouse Transfer
+// ==========================================
+router.post('/transfer', [auth, authorizePermissions('inventory.update')], async (req, res) => {
+  try {
+    const { fromInventoryId, toWarehouseId, quantity, reason } = req.body;
+    const qty = Number(quantity);
+    if (!fromInventoryId || !toWarehouseId || !Number.isFinite(qty) || qty <= 0) {
+      return res.status(400).json({ msg: 'fromInventoryId, toWarehouseId, and positive quantity are required' });
+    }
+
+    await assertSameTenant(req, Warehouse, toWarehouseId, 'Target warehouse');
+
+    // Atomic deduction from source ensuring available stock (quantity - reservedQuantity >= qty)
+    const source = await Inventory.findOneAndUpdate(
+      scopeToOrg(req, {
+        _id: fromInventoryId,
+        $expr: { $gte: [{ $subtract: ['$quantity', '$reservedQuantity'] }, qty] },
+      }),
+      {
+        $inc: { quantity: -qty },
+        $push: {
+          history: {
+            type: 'transfer_out',
+            quantity: qty,
+            reason: reason || `Transferred to warehouse ${toWarehouseId}`,
+            performedBy: req.user.id,
+          },
+        },
+      },
+      { new: true }
+    );
+
+    if (!source) {
+      return res.status(400).json({ msg: 'Source inventory not found or insufficient available stock for transfer' });
+    }
+
+    // Atomic increment into target warehouse
+    const target = await Inventory.findOneAndUpdate(
+      scopeToOrg(req, {
+        product: source.product,
+        warehouse: toWarehouseId,
+        variantSku: source.variantSku || '',
+      }),
+      {
+        $inc: { quantity: qty },
+        $setOnInsert: {
+          organizationId: req.organizationId || null,
+          product: source.product,
+          warehouse: toWarehouseId,
+          variantSku: source.variantSku || '',
+          sku: source.sku,
+          reorderPoint: source.reorderPoint,
+          reorderQuantity: source.reorderQuantity,
+        },
+        $push: {
+          history: {
+            type: 'transfer_in',
+            quantity: qty,
+            reason: reason || `Transferred from warehouse ${source.warehouse || 'default'}`,
+            performedBy: req.user.id,
+          },
+        },
+      },
+      { upsert: true, new: true }
+    );
+
+    res.json({ source, target });
+  } catch (err) {
+    console.error(err.message);
+    if (err.status) return res.status(err.status).json({ msg: err.message });
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+// ==========================================
+// Inventory List, Low Stock & CRUD
+// ==========================================
+router.get('/low-stock', [auth, authorizePermissions('inventory.read')], async (req, res) => {
+  try {
+    const inventory = await Inventory.find(
+      scopeToOrg(req, {
+        $expr: { $lte: ['$quantity', '$reorderPoint'] },
+      })
+    )
+      .populate('product', 'title name sku price')
+      .populate('warehouse', 'name code')
+      .populate('supplierRef', 'name');
+    res.json(inventory);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+router.get('/', [auth, authorizePermissions('inventory.read')], async (req, res) => {
+  try {
+    const query = scopeToOrg(req, {});
+    if (req.query.warehouse) query.warehouse = req.query.warehouse;
+    const inventory = await Inventory.find(query)
+      .populate('product', 'title name sku price')
+      .populate('warehouse', 'name code')
+      .populate('supplierRef', 'name')
+      .sort({ updatedAt: -1 });
+    res.json(inventory);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+router.get('/:id', [auth, authorizePermissions('inventory.read')], async (req, res) => {
+  try {
+    const item = await Inventory.findOne(scopeToOrg(req, { _id: req.params.id }))
+      .populate('product', 'title name sku price')
+      .populate('warehouse', 'name code')
+      .populate('supplierRef', 'name');
+    if (!item) return res.status(404).json({ msg: 'Inventory item not found' });
     res.json(item);
   } catch (err) {
     console.error(err.message);
-    res.status(500).send('Server error');
+    res.status(500).json({ msg: 'Server error' });
   }
 });
 
-// Create inventory item
-router.post('/', auth, async (req, res) => {
+router.post('/', [auth, authorizePermissions('inventory.create')], async (req, res) => {
   try {
-    const { product, quantity, location, reorderPoint, reorderQuantity, supplier, sku } = req.body;
+    const clean = sanitizeTenantBody(req.body);
+    const { product, warehouse, variantSku, quantity, location, reorderPoint, reorderQuantity, supplier, supplierRef, sku } = clean;
     await assertSameTenant(req, Product, product, 'Product');
-    const item = new Inventory({
+    if (warehouse) await assertSameTenant(req, Warehouse, warehouse, 'Warehouse');
+    if (supplierRef) await assertSameTenant(req, Supplier, supplierRef, 'Supplier');
+
+    const qty = Math.max(0, Number(quantity || 0));
+    const item = await Inventory.create({
       organizationId: req.organizationId || null,
       product,
-      quantity,
-      location,
-      reorderPoint,
-      reorderQuantity,
-      supplier,
-      sku,
+      warehouse: warehouse || null,
+      variantSku: variantSku || '',
+      quantity: qty,
+      location: location || '',
+      reorderPoint: reorderPoint !== undefined ? Number(reorderPoint) : 10,
+      reorderQuantity: reorderQuantity !== undefined ? Number(reorderQuantity) : 50,
+      supplier: supplier || '',
+      supplierRef: supplierRef || null,
+      sku: sku || '',
       history: [{
         type: 'in',
-        quantity,
+        quantity: qty,
         reason: 'Initial stock',
-        performedBy: req.user ? req.user.id : null
-      }]
+        performedBy: req.user.id,
+      }],
     });
-    await item.save();
-    res.json(item);
+    res.status(201).json(item);
   } catch (err) {
     console.error(err.message);
-    res.status(500).send('Server error');
+    if (err.status) return res.status(err.status).json({ msg: err.message });
+    res.status(500).json({ msg: 'Server error' });
   }
 });
 
-// Restock
-router.post('/:id/restock', auth, async (req, res) => {
+// Atomic Restock
+router.post('/:id/restock', [auth, authorizePermissions('inventory.update')], async (req, res) => {
   try {
-    const { quantity } = req.body;
-    const item = await Inventory.findOne(scopeToOrg(req, { _id: req.params.id }));
+    const qty = Number(req.body.quantity);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      return res.status(400).json({ msg: 'Positive quantity is required' });
+    }
+    const item = await Inventory.findOneAndUpdate(
+      scopeToOrg(req, { _id: req.params.id }),
+      {
+        $inc: { quantity: qty },
+        $push: {
+          history: {
+            type: 'in',
+            quantity: qty,
+            reason: req.body.reason || 'Restock',
+            performedBy: req.user.id,
+          },
+        },
+      },
+      { new: true }
+    );
     if (!item) return res.status(404).json({ msg: 'Item not found' });
-    
-    item.quantity += quantity;
-    item.history.push({
-      type: 'in',
-      quantity,
-      reason: 'Restock',
-      performedBy: req.user ? req.user.id : null
-    });
-    await item.save();
+
+    await Product.findOneAndUpdate(scopeToOrg(req, { _id: item.product }), { $inc: { quantity: qty } });
     res.json(item);
   } catch (err) {
     console.error(err.message);
-    res.status(500).send('Server error');
+    res.status(500).json({ msg: 'Server error' });
   }
 });
 
-// Adjust
-router.post('/:id/adjust', auth, async (req, res) => {
+// Atomic Adjust (prevents negative stock)
+router.post('/:id/adjust', [auth, authorizePermissions('inventory.update')], async (req, res) => {
   try {
-    const { quantityOffset, reason } = req.body;
-    const item = await Inventory.findOne(scopeToOrg(req, { _id: req.params.id }));
-    if (!item) return res.status(404).json({ msg: 'Item not found' });
-    
-    item.quantity += quantityOffset;
-    item.history.push({
-      type: 'adjustment',
-      quantity: quantityOffset,
-      reason,
-      performedBy: req.user ? req.user.id : null
-    });
-    await item.save();
+    const offset = Number(req.body.quantityOffset);
+    if (!Number.isFinite(offset) || offset === 0) {
+      return res.status(400).json({ msg: 'Non-zero quantityOffset is required' });
+    }
+    const filter = scopeToOrg(req, { _id: req.params.id });
+    if (offset < 0) {
+      filter.quantity = { $gte: Math.abs(offset) };
+    }
+
+    const item = await Inventory.findOneAndUpdate(
+      filter,
+      {
+        $inc: { quantity: offset },
+        $push: {
+          history: {
+            type: 'adjustment',
+            quantity: offset,
+            reason: req.body.reason || 'Manual adjustment',
+            performedBy: req.user.id,
+          },
+        },
+      },
+      { new: true }
+    );
+    if (!item) return res.status(400).json({ msg: 'Item not found or insufficient stock for negative adjustment' });
+
+    if (offset > 0) {
+      await Product.findOneAndUpdate(scopeToOrg(req, { _id: item.product }), { $inc: { quantity: offset } });
+    } else {
+      await Product.findOneAndUpdate(
+        scopeToOrg(req, { _id: item.product, quantity: { $gte: Math.abs(offset) } }),
+        { $inc: { quantity: offset } }
+      );
+    }
+
+    if (item.quantity <= item.reorderPoint) {
+      await notifyUser({
+        organizationId: item.organizationId || null,
+        userId: req.user.id,
+        type: 'warning',
+        message: `Low stock alert: SKU ${item.sku || item.variantSku || item.product} is at ${item.quantity} (reorder point: ${item.reorderPoint})`,
+      });
+    }
+
     res.json(item);
   } catch (err) {
     console.error(err.message);
-    res.status(500).send('Server error');
+    res.status(500).json({ msg: 'Server error' });
   }
 });
 
-// History
-router.get('/:id/history', auth, async (req, res) => {
+// Atomic Stock Reservation
+router.post('/:id/reserve', [auth, authorizePermissions('inventory.update')], async (req, res) => {
+  try {
+    const qty = Number(req.body.quantity);
+    if (!Number.isFinite(qty) || qty <= 0) return res.status(400).json({ msg: 'Positive quantity is required' });
+
+    const item = await Inventory.findOneAndUpdate(
+      scopeToOrg(req, {
+        _id: req.params.id,
+        $expr: { $gte: [{ $subtract: ['$quantity', '$reservedQuantity'] }, qty] },
+      }),
+      {
+        $inc: { reservedQuantity: qty },
+        $push: {
+          history: {
+            type: 'reserve',
+            quantity: qty,
+            reason: req.body.reason || 'Stock reserved',
+            referenceId: req.body.referenceId || '',
+            performedBy: req.user.id,
+          },
+        },
+      },
+      { new: true }
+    );
+    if (!item) return res.status(400).json({ msg: 'Item not found or insufficient available stock to reserve' });
+    res.json(item);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+// Atomic Release Reservation
+router.post('/:id/release', [auth, authorizePermissions('inventory.update')], async (req, res) => {
+  try {
+    const qty = Number(req.body.quantity);
+    if (!Number.isFinite(qty) || qty <= 0) return res.status(400).json({ msg: 'Positive quantity is required' });
+
+    const item = await Inventory.findOneAndUpdate(
+      scopeToOrg(req, { _id: req.params.id, reservedQuantity: { $gte: qty } }),
+      {
+        $inc: { reservedQuantity: -qty },
+        $push: {
+          history: {
+            type: 'release',
+            quantity: qty,
+            reason: req.body.reason || 'Reservation released',
+            referenceId: req.body.referenceId || '',
+            performedBy: req.user.id,
+          },
+        },
+      },
+      { new: true }
+    );
+    if (!item) return res.status(400).json({ msg: 'Item not found or insufficient reserved stock to release' });
+    res.json(item);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+// Movement History
+router.get('/:id/history', [auth, authorizePermissions('inventory.read')], async (req, res) => {
   try {
     const item = await Inventory.findOne(scopeToOrg(req, { _id: req.params.id })).populate('history.performedBy', 'name');
     if (!item) return res.status(404).json({ msg: 'Item not found' });
-    // sort history desc manually or rely on dates since they are pushed
-    res.json(item.history.reverse());
+    res.json(item.history);
   } catch (err) {
     console.error(err.message);
-    res.status(500).send('Server error');
-  }
-});
-
-// Update inventory item
-router.put('/:id', auth, async (req, res) => {
-  try {
-    const updates = { ...sanitizeTenantBody(req.body), updatedAt: Date.now() };
-    const item = await Inventory.findOneAndUpdate(scopeToOrg(req, { _id: req.params.id }), updates, { new: true });
-    if (!item) {
-      return res.status(404).json({ msg: 'Inventory item not found' });
-    }
-    res.json(item);
-  } catch (err) {
-    console.error(err.message);
-    res.status(500).send('Server error');
-  }
-});
-
-// Delete inventory item
-router.delete('/:id', auth, async (req, res) => {
-  try {
-    const item = await Inventory.findOneAndDelete(scopeToOrg(req, { _id: req.params.id }));
-    if (!item) {
-      return res.status(404).json({ msg: 'Inventory item not found' });
-    }
-    res.json({ msg: 'Inventory item deleted' });
-  } catch (err) {
-    console.error(err.message);
-    res.status(500).send('Server error');
+    res.status(500).json({ msg: 'Server error' });
   }
 });
 

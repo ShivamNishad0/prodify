@@ -36,6 +36,8 @@ const ProductManagement = () => {
         category: '',
         sku: '',
         brand: '',
+        taxRate: '0',
+        hsnCode: '',
         status: 'active',
         tags: '',
         vendorName: '',
@@ -135,6 +137,8 @@ const ProductManagement = () => {
             category: '',
             sku: '',
             brand: '',
+            taxRate: '0',
+            hsnCode: '',
             status: 'active',
             tags: '',
             vendorName: '',
@@ -201,6 +205,22 @@ const ProductManagement = () => {
                             <div className="flex flex-col gap-2">
                                 <label className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Quantity *</label>
                                 <input type="number" name="quantity" value={formData.quantity} onChange={handleInputChange} className="w-full p-3 border border-gray-200 rounded-xl focus:border-brand-primary outline-none" placeholder="0" required />
+                            </div>
+                            <div className="flex flex-col gap-2">
+                                <label className="text-xs font-semibold text-gray-500 uppercase tracking-wider">SKU</label>
+                                <input type="text" name="sku" value={formData.sku} onChange={handleInputChange} className="w-full p-3 border border-gray-200 rounded-xl focus:border-brand-primary outline-none" placeholder="e.g. SKU-1001" />
+                            </div>
+                            <div className="flex flex-col gap-2">
+                                <label className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Brand</label>
+                                <input type="text" name="brand" value={formData.brand} onChange={handleInputChange} className="w-full p-3 border border-gray-200 rounded-xl focus:border-brand-primary outline-none" placeholder="e.g. Logitech" />
+                            </div>
+                            <div className="flex flex-col gap-2">
+                                <label className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Tax Rate (%)</label>
+                                <input type="number" name="taxRate" min="0" max="100" step="0.1" value={(formData as any).taxRate || '0'} onChange={handleInputChange} className="w-full p-3 border border-gray-200 rounded-xl focus:border-brand-primary outline-none" placeholder="18" />
+                            </div>
+                            <div className="flex flex-col gap-2">
+                                <label className="text-xs font-semibold text-gray-500 uppercase tracking-wider">HSN / Tax Code</label>
+                                <input type="text" name="hsnCode" value={(formData as any).hsnCode || ''} onChange={handleInputChange} className="w-full p-3 border border-gray-200 rounded-xl focus:border-brand-primary outline-none" placeholder="e.g. 8471" />
                             </div>
                         </div>
 

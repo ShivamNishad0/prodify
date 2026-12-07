@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import apiClient from '@/core/api/client';
 
 interface Message {
     id: number;
@@ -19,11 +20,14 @@ const SupportCenter = () => {
     const [isTyping, setIsTyping] = useState(false);
     const chatEndRef = useRef<HTMLDivElement>(null);
 
-    // Feedback State
-    const [rating, setRating] = useState(0);
-    const [hoverRating, setHoverRating] = useState(0);
-    const [feedbackType, setFeedbackType] = useState<'bug' | 'feature' | 'general'>('general');
+    // Portal Ticket State
+    const [portalName, setPortalName] = useState('');
+    const [portalEmail, setPortalEmail] = useState('');
+    const [portalSubject, setPortalSubject] = useState('');
+    const [portalCategory, setPortalCategory] = useState('General');
+    const [portalPriority, setPortalPriority] = useState<'low' | 'medium' | 'high' | 'urgent'>('medium');
     const [comment, setComment] = useState('');
+    const [createdTicketNumber, setCreatedTicketNumber] = useState('');
     const [isSubmitted, setIsSubmitted] = useState(false);
 
     const scrollToBottom = () => {
@@ -62,13 +66,24 @@ const SupportCenter = () => {
         }, 1500);
     };
 
-    const handleFeedbackSubmit = (e: React.FormEvent) => {
+    const handlePortalSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        setIsSubmitted(true);
-        setTimeout(() => setIsSubmitted(false), 5000);
-        // Reset form
-        setRating(0);
-        setComment('');
+        try {
+            const res = await apiClient.post('/tickets/portal', {
+                name: portalName,
+                email: portalEmail,
+                subject: portalSubject,
+                category: portalCategory,
+                priority: portalPriority,
+                description: comment,
+            });
+            setCreatedTicketNumber(res.data?.ticketNumber || '');
+            setIsSubmitted(true);
+            setPortalSubject('');
+            setComment('');
+        } catch (err) {
+            console.error('Portal ticket submission failed', err);
+        }
     };
 
     return (
@@ -138,86 +153,95 @@ const SupportCenter = () => {
                 </form>
             </div>
 
-            {/* Feedback Section */}
-            <div className="w-full lg:w-[400px]">
+            {/* Web Portal Ticket Submission */}
+            <div className="w-full lg:w-[420px]">
                 <div className="bg-white p-8 rounded-3xl border border-slate-100 shadow-xl sticky top-8">
-                    <h2 className="text-2xl font-bold text-slate-900 mb-2">Share Feedback</h2>
-                    <p className="text-sm text-slate-500 mb-8">Help us improve your CRM experience.</p>
+                    <h2 className="text-2xl font-bold text-slate-900 mb-2">Submit Support Ticket</h2>
+                    <p className="text-sm text-slate-500 mb-6">Create a ticket directly from our support portal.</p>
 
                     {isSubmitted ? (
                         <motion.div
                             initial={{ opacity: 0, scale: 0.9 }}
                             animate={{ opacity: 1, scale: 1 }}
-                            className="bg-green-50 text-green-700 p-6 rounded-2xl text-center"
+                            className="bg-green-50 text-green-700 p-6 rounded-2xl text-center space-y-2"
                         >
-                            <div className="w-12 h-12 bg-green-100 text-green-600 rounded-full flex items-center justify-center mx-auto mb-4">
+                            <div className="w-12 h-12 bg-green-100 text-green-600 rounded-full flex items-center justify-center mx-auto mb-2">
                                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
                             </div>
-                            <h3 className="font-bold mb-1">Feedback Sent!</h3>
-                            <p className="text-sm opacity-80">Thank you for helping us grow.</p>
+                            <h3 className="font-bold m-0">Ticket Created!</h3>
+                            {createdTicketNumber && (
+                                <p className="text-sm font-bold m-0">Reference: {createdTicketNumber}</p>
+                            )}
+                            <p className="text-xs opacity-80 m-0">Our support team has received your request.</p>
+                            <button
+                                type="button"
+                                onClick={() => setIsSubmitted(false)}
+                                className="mt-2 px-4 py-1.5 bg-green-600 text-white text-xs font-bold rounded-lg"
+                            >
+                                Submit Another
+                            </button>
                         </motion.div>
                     ) : (
-                        <form onSubmit={handleFeedbackSubmit} className="space-y-6">
-                            <div>
-                                <label className="block text-xs font-bold text-slate-400 uppercase tracking-widest mb-3">Rate your experience</label>
-                                <div className="flex gap-2">
-                                    {[1, 2, 3, 4, 5].map((star) => (
-                                        <button
-                                            key={star}
-                                            type="button"
-                                            onMouseEnter={() => setHoverRating(star)}
-                                            onMouseLeave={() => setHoverRating(0)}
-                                            onClick={() => setRating(star)}
-                                            className="transition-transform active:scale-90"
-                                        >
-                                            <svg
-                                                width="32" height="32" viewBox="0 0 24 24"
-                                                fill={star <= (hoverRating || rating) ? "var(--brand-primary)" : "none"}
-                                                stroke={star <= (hoverRating || rating) ? "var(--brand-primary)" : "#E2E8F0"}
-                                                strokeWidth="2"
-                                            >
-                                                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
-                                            </svg>
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-
-                            <div>
-                                <label className="block text-xs font-bold text-slate-400 uppercase tracking-widest mb-3">Feedback Type</label>
-                                <div className="grid grid-cols-3 gap-2">
-                                    {(['bug', 'feature', 'general'] as const).map((type) => (
-                                        <button
-                                            key={type}
-                                            type="button"
-                                            onClick={() => setFeedbackType(type)}
-                                            className={`py-2 px-1 text-[10px] font-bold uppercase rounded-lg border transition-all ${feedbackType === type
-                                                ? 'bg-brand-primary/10 border-brand-primary text-brand-primary'
-                                                : 'bg-slate-50 border-transparent text-slate-400 hover:bg-slate-100'
-                                                }`}
-                                        >
-                                            {type}
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-
-                            <div>
-                                <label className="block text-xs font-bold text-slate-400 uppercase tracking-widest mb-3">Comments</label>
-                                <textarea
+                        <form onSubmit={handlePortalSubmit} className="space-y-4">
+                            <div className="grid grid-cols-2 gap-2">
+                                <input
                                     required
-                                    value={comment}
-                                    onChange={(e) => setComment(e.target.value)}
-                                    placeholder="Tell us what you think..."
-                                    className="w-full bg-slate-50 border-none rounded-2xl px-5 py-4 text-sm focus:ring-2 focus:ring-brand-primary/20 outline-none transition-all min-h-[120px] resize-none"
+                                    placeholder="Your Name *"
+                                    value={portalName}
+                                    onChange={(e) => setPortalName(e.target.value)}
+                                    className="w-full bg-slate-50 rounded-xl px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-brand-primary/20"
+                                />
+                                <input
+                                    required
+                                    type="email"
+                                    placeholder="Your Email *"
+                                    value={portalEmail}
+                                    onChange={(e) => setPortalEmail(e.target.value)}
+                                    className="w-full bg-slate-50 rounded-xl px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-brand-primary/20"
                                 />
                             </div>
-
+                            <input
+                                required
+                                placeholder="Subject *"
+                                value={portalSubject}
+                                onChange={(e) => setPortalSubject(e.target.value)}
+                                className="w-full bg-slate-50 rounded-xl px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-brand-primary/20"
+                            />
+                            <div className="grid grid-cols-2 gap-2">
+                                <select
+                                    value={portalCategory}
+                                    onChange={(e) => setPortalCategory(e.target.value)}
+                                    className="w-full bg-slate-50 rounded-xl px-3 py-2.5 text-sm outline-none"
+                                >
+                                    <option value="General">General</option>
+                                    <option value="Billing">Billing</option>
+                                    <option value="Technical">Technical</option>
+                                    <option value="Account">Account</option>
+                                    <option value="Bug">Bug</option>
+                                </select>
+                                <select
+                                    value={portalPriority}
+                                    onChange={(e) => setPortalPriority(e.target.value as any)}
+                                    className="w-full bg-slate-50 rounded-xl px-3 py-2.5 text-sm outline-none capitalize"
+                                >
+                                    <option value="low">Low Priority</option>
+                                    <option value="medium">Medium Priority</option>
+                                    <option value="high">High Priority</option>
+                                    <option value="urgent">Urgent</option>
+                                </select>
+                            </div>
+                            <textarea
+                                required
+                                value={comment}
+                                onChange={(e) => setComment(e.target.value)}
+                                placeholder="Describe your issue..."
+                                className="w-full bg-slate-50 border-none rounded-2xl px-4 py-3 text-sm focus:ring-2 focus:ring-brand-primary/20 outline-none transition-all min-h-[110px] resize-none"
+                            />
                             <button
                                 type="submit"
-                                className="w-full py-4 bg-brand-text-primary text-white font-bold rounded-2xl hover:bg-black transition-colors shadow-lg shadow-black/10"
+                                className="w-full py-3.5 bg-brand-text-primary text-white font-bold rounded-2xl hover:bg-black transition-colors shadow-lg shadow-black/10"
                             >
-                                Submit Feedback
+                                Submit Ticket
                             </button>
                         </form>
                     )}
