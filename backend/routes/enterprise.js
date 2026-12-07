@@ -1,6 +1,8 @@
 const express = require('express');
 const crypto = require('crypto');
 const mongoose = require('mongoose');
+const { generateSecret, generateURI, verifySync } = require('otplib');
+const QRCode = require('qrcode');
 const auth = require('../middleware/auth');
 const { authorizeRoles } = require('../middleware/roleAuth');
 const { apiKeyAuth } = require('../middleware/apiKeyAuth');
@@ -19,11 +21,27 @@ const { scopeToOrg, recordAudit } = require('../utils/crmAutomation');
 
 const router = express.Router();
 
-function computeTotpToken(secret, stepOffset = 0) {
-  const counter = Math.floor(Date.now() / 30000) + stepOffset;
-  const hmac = crypto.createHmac('sha1', secret).update(String(counter)).digest('hex');
-  const codeNum = parseInt(hmac.slice(-6), 16) % 1000000;
-  return String(codeNum).padStart(6, '0');
+function hashRecoveryCode(code) {
+  return crypto.createHash('sha256').update(String(code).trim().toUpperCase()).digest('hex');
+}
+
+async function verifyUserMfaCode(user, code) {
+  if (!user || !user.mfa?.secret || !code) return false;
+  const cleanCode = String(code).trim();
+  try {
+    const res = verifySync({ token: cleanCode, secret: user.mfa.secret });
+    if (res && res.valid) return true;
+  } catch {
+    // Fall through to recovery code check
+  }
+  const hashed = hashRecoveryCode(cleanCode);
+  const idx = (user.mfa.recoveryCodes || []).indexOf(hashed);
+  if (idx !== -1) {
+    user.mfa.recoveryCodes.splice(idx, 1);
+    await user.save();
+    return true;
+  }
+  return false;
 }
 
 // ==========================================
@@ -116,22 +134,26 @@ router.get('/v1/orders', apiKeyAuth, async (req, res) => {
 });
 
 // ==========================================
-// 3. Multi-Factor Authentication (MFA)
+// 3. Multi-Factor Authentication (MFA - TOTP + Hashed Recovery Codes)
 // ==========================================
 router.post('/mfa/setup', auth, async (req, res) => {
   try {
     const user = await User.findById(req.user.id);
     if (!user) return res.status(404).json({ msg: 'User not found' });
 
-    const secret = crypto.randomBytes(16).toString('hex');
-    const recoveryCodes = Array.from({ length: 6 }, () => crypto.randomBytes(4).toString('hex').toUpperCase());
-    user.mfa = { enabled: false, secret, recoveryCodes };
+    const secret = generateSecret();
+    const rawRecoveryCodes = Array.from({ length: 6 }, () => crypto.randomBytes(4).toString('hex').toUpperCase());
+    const hashedRecoveryCodes = rawRecoveryCodes.map(hashRecoveryCode);
+    const otpauthUrl = generateURI({ issuer: 'Prodify CRM', label: user.email, secret });
+    const qrCodeDataUrl = await QRCode.toDataURL(otpauthUrl);
+
+    user.mfa = { enabled: false, secret, recoveryCodes: hashedRecoveryCodes };
     await user.save();
 
     res.json({
-      secret,
-      currentTestCode: computeTotpToken(secret, 0),
-      recoveryCodes,
+      otpauthUrl,
+      qrCodeDataUrl,
+      recoveryCodes: rawRecoveryCodes,
     });
   } catch (err) {
     console.error(err.message);
@@ -145,9 +167,8 @@ router.post('/mfa/verify', auth, async (req, res) => {
     const user = await User.findById(req.user.id);
     if (!user || !user.mfa?.secret) return res.status(400).json({ msg: 'MFA not initialized' });
 
-    const validWindow = [-1, 0, 1].some((offset) => computeTotpToken(user.mfa.secret, offset) === String(code));
-    const isRecovery = user.mfa.recoveryCodes?.includes(String(code).toUpperCase());
-    if (!validWindow && !isRecovery) {
+    const ok = await verifyUserMfaCode(user, code);
+    if (!ok) {
       return res.status(400).json({ msg: 'Invalid MFA verification code' });
     }
 
@@ -290,3 +311,5 @@ router.get('/monitoring/health', [auth, authorizeRoles('Organization Owner', 'ad
 });
 
 module.exports = router;
+module.exports.verifyUserMfaCode = verifyUserMfaCode;
+module.exports.hashRecoveryCode = hashRecoveryCode;

@@ -61,8 +61,18 @@ app.use(cors({
   origin: ALLOWED_ORIGINS, // Whitelist of frontend origins
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization']
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-api-key']
 }));
+
+// Global API rate limiter
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { msg: 'Too many requests, please try again later.' }
+});
+app.use('/api', apiLimiter);
 
 // Rate limiting for authentication endpoints
 const authLimiter = rateLimit({
@@ -76,8 +86,12 @@ app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/forgot-password', authLimiter);
 app.use('/api/auth/reset-password', authLimiter);
 
-// B. Express JSON Parser
-app.use(express.json());
+// B. Express JSON Parser (preserve rawBody for webhook HMAC verification)
+app.use(express.json({
+  verify: (req, res, buf) => {
+    req.rawBody = buf;
+  }
+}));
 
 // Serve uploaded files
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));

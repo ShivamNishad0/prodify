@@ -576,7 +576,14 @@ export function EnterpriseSecurityTab() {
                         <button type="button" onClick={handleSetupMfa} className="px-3 py-1.5 bg-indigo-600 text-white rounded-lg text-xs font-bold">Setup MFA</button>
                     ) : (
                         <form onSubmit={handleVerifyMfa} className="space-y-2">
-                            <div className="text-[11px] text-gray-600">Test OTP: <strong className="font-mono">{mfaSetup.currentTestCode}</strong></div>
+                            {mfaSetup.qrCodeDataUrl && (
+                                <img src={mfaSetup.qrCodeDataUrl} alt="MFA QR Code" className="w-28 h-28 border rounded" />
+                            )}
+                            {Array.isArray(mfaSetup.recoveryCodes) && (
+                                <div className="text-[10px] text-gray-600 font-mono">
+                                    Recovery codes: {mfaSetup.recoveryCodes.join(', ')}
+                                </div>
+                            )}
                             <div className="flex gap-2">
                                 <input required placeholder="6-digit code" value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} className="flex-1 p-1.5 border border-gray-200 rounded text-xs" />
                                 <button type="submit" className="px-3 py-1.5 bg-emerald-600 text-white rounded text-xs font-bold">Verify</button>

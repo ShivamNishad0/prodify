@@ -13,6 +13,7 @@ const paymentSchema = new mongoose.Schema({
   gateway: { type: String, enum: ['manual', 'razorpay', 'stripe', 'upi_intent'], default: 'manual' },
   gatewayOrderId: { type: String, default: '' },
   gatewayPaymentId: { type: String, default: '' },
+  webhookEventId: { type: String, default: null, index: { unique: true, sparse: true } },
   referenceId: { type: String, default: '' },
   status: {
     type: String,

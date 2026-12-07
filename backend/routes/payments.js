@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto = require('crypto');
 const auth = require('../middleware/auth');
 const { authorizePermissions } = require('../middleware/roleAuth');
 const Payment = require('../models/Payment');
@@ -124,23 +125,60 @@ router.post('/gateway/initiate', [auth, authorizePermissions('payments.create')]
   }
 });
 
-// Payment gateway status webhook
+function verifyPaymentWebhookSignature(rawBody, signature, secret) {
+  if (!rawBody || !signature || !secret) return false;
+  const payloadStr = Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : typeof rawBody === 'string' ? rawBody : JSON.stringify(rawBody);
+  const expected = crypto.createHmac('sha256', secret).update(payloadStr).digest('hex');
+  const sigBuf = Buffer.from(String(signature), 'utf8');
+  const expBuf = Buffer.from(expected, 'utf8');
+  if (sigBuf.length !== expBuf.length) return false;
+  return crypto.timingSafeEqual(sigBuf, expBuf);
+}
+
+// Payment gateway status webhook (HMAC-SHA256 verified + idempotent + amount checked)
 router.post('/webhook', async (req, res) => {
   try {
-    const { gatewayOrderId, gatewayPaymentId, status } = req.body;
+    const webhookSecret = process.env.PAYMENT_WEBHOOK_SECRET || process.env.RAZORPAY_WEBHOOK_SECRET;
+    if (!webhookSecret) {
+      return res.status(503).json({ msg: 'Payment webhook secret is not configured' });
+    }
+
+    const signature = req.header('x-razorpay-signature') || req.header('x-webhook-signature') || '';
+    const rawPayload = req.rawBody || (Buffer.isBuffer(req.body) ? req.body : JSON.stringify(req.body || {}));
+    if (!verifyPaymentWebhookSignature(rawPayload, signature, webhookSecret)) {
+      return res.status(401).json({ msg: 'Invalid payment webhook signature' });
+    }
+
+    const body = Buffer.isBuffer(req.body) ? JSON.parse(req.body.toString('utf8')) : req.body;
+    const { gatewayOrderId, gatewayPaymentId, status, eventId, amount } = body;
     if (!gatewayOrderId || !status) {
       return res.status(400).json({ msg: 'gatewayOrderId and status are required' });
+    }
+
+    if (eventId) {
+      const duplicate = await Payment.findOne({ webhookEventId: String(eventId) }).select('_id');
+      if (duplicate) {
+        return res.json({ msg: 'Duplicate webhook event ignored', idempotent: true });
+      }
     }
 
     const payment = await Payment.findOne({ gatewayOrderId });
     if (!payment) return res.status(404).json({ msg: 'Payment record not found' });
 
+    if (amount !== undefined && Math.abs(Number(amount) - payment.amount) > 0.01) {
+      return res.status(400).json({ msg: 'Webhook amount mismatch' });
+    }
+
+    if (eventId) payment.webhookEventId = String(eventId);
     payment.gatewayPaymentId = gatewayPaymentId || payment.gatewayPaymentId;
     payment.status = status === 'captured' || status === 'succeeded' || status === 'completed' ? 'completed' : 'failed';
     if (payment.status === 'completed') payment.paidAt = new Date();
     await payment.save();
 
     const updatedInvoice = await syncInvoicePaymentState(payment.invoice);
+    if (updatedInvoice && updatedInvoice.status === 'paid') {
+      await emitWorkflowEvent({ organizationId: updatedInvoice.organizationId, trigger: 'invoice.paid', payload: updatedInvoice });
+    }
     res.json({ payment, invoice: updatedInvoice });
   } catch (err) {
     console.error(err.message);
@@ -250,3 +288,4 @@ router.post('/:id/refund', [auth, authorizePermissions('payments.update')], asyn
 });
 
 module.exports = router;
+module.exports.verifyPaymentWebhookSignature = verifyPaymentWebhookSignature;

@@ -1,4 +1,6 @@
 const express = require('express');
+const crypto = require('crypto');
+const rateLimit = require('express-rate-limit');
 const auth = require('../middleware/auth');
 const { authorizePermissions } = require('../middleware/roleAuth');
 const Ticket = require('../models/Ticket');
@@ -303,10 +305,31 @@ router.post('/escalate-breached', [auth, authorizePermissions('tickets.update')]
   }
 });
 
+const portalLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 25,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { msg: 'Too many ticket submissions, please try again later.' },
+});
+
+function verifyInboundEmailAuth(req) {
+  const secret = process.env.INBOUND_EMAIL_SECRET;
+  if (!secret) return false;
+  const headerToken = req.header('x-inbound-secret') || '';
+  if (headerToken && headerToken.length === secret.length) {
+    return crypto.timingSafeEqual(Buffer.from(headerToken), Buffer.from(secret));
+  }
+  const sig = req.header('x-inbound-signature') || '';
+  if (!sig) return false;
+  const expected = crypto.createHmac('sha256', secret).update(JSON.stringify(req.body || {})).digest('hex');
+  return sig.length === expected.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
+}
+
 // ==========================================
-// Web Portal Ticket Submission (Public/Tenant-Scoped)
+// Web Portal Ticket Submission (Public/Tenant-Scoped, Rate-Limited)
 // ==========================================
-router.post('/portal', async (req, res) => {
+router.post('/portal', portalLimiter, async (req, res) => {
   try {
     const { organizationSlug, name, email, subject, description, category, priority } = req.body;
     if (!subject || !description || !email) {
@@ -359,10 +382,13 @@ router.post('/portal', async (req, res) => {
 });
 
 // ==========================================
-// Email-to-Ticket Inbound Webhook
+// Email-to-Ticket Inbound Webhook (Secret / HMAC Verified + Rate-Limited)
 // ==========================================
-router.post('/inbound-email', async (req, res) => {
+router.post('/inbound-email', portalLimiter, async (req, res) => {
   try {
+    if (!verifyInboundEmailAuth(req)) {
+      return res.status(401).json({ msg: 'Unauthorized inbound email webhook' });
+    }
     const { from, fromName, subject, text, html, organizationSlug, attachments } = req.body;
     if (!from || !subject) {
       return res.status(400).json({ msg: 'from and subject are required' });

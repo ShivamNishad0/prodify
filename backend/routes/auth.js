@@ -166,6 +166,16 @@ router.post('/login', async (req, res) => {
       return res.status(400).json({ msg: 'Invalid credentials' });
     }
 
+    // Enforce MFA if enabled on account
+    if (user.mfa?.enabled) {
+      const mfaToken = jwt.sign(
+        { user: { id: user.id, scope: 'mfa_pending' } },
+        process.env.JWT_SECRET,
+        { expiresIn: '5m' }
+      );
+      return res.json({ mfaRequired: true, mfaToken });
+    }
+
     user.lastLoginAt = new Date();
     await user.save();
 
@@ -199,6 +209,63 @@ router.post('/login', async (req, res) => {
     console.error(err.message);
     res.status(500).send('Server error');
 
+  }
+});
+
+// Verify MFA TOTP / recovery code and complete login
+router.post('/mfa/verify-login', async (req, res) => {
+  try {
+    const { mfaToken, code } = req.body;
+    if (!mfaToken || !code) {
+      return res.status(400).json({ msg: 'mfaToken and code are required' });
+    }
+
+    const decoded = jwt.verify(mfaToken, process.env.JWT_SECRET);
+    if (!decoded?.user?.id || decoded.user.scope !== 'mfa_pending') {
+      return res.status(401).json({ msg: 'Invalid or expired MFA token' });
+    }
+
+    const user = await User.findById(decoded.user.id);
+    if (!user || user.isActive === false || !user.mfa?.enabled) {
+      return res.status(401).json({ msg: 'Account unavailable or MFA not enabled' });
+    }
+
+    const { verifyUserMfaCode } = require('./enterprise');
+    const valid = await verifyUserMfaCode(user, code);
+    if (!valid) {
+      return res.status(401).json({ msg: 'Invalid MFA code' });
+    }
+
+    user.lastLoginAt = new Date();
+    await user.save();
+
+    await recordAudit({
+      organizationId: user.organizationId,
+      userId: user.id,
+      action: 'LOGIN',
+      entity: 'User',
+      entityId: user.id,
+      details: `User completed MFA login (${user.email})`,
+      req,
+    });
+
+    const { token, refreshToken } = await issueSessionTokens(user, req);
+    res.json({
+      token,
+      refreshToken,
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        organizationId: user.organizationId || null,
+        isEmailVerified: Boolean(user.isEmailVerified),
+        authProvider: user.authProvider || 'local',
+      },
+    });
+  } catch (err) {
+    console.error('MFA verify-login error:', err.message);
+    res.status(401).json({ msg: 'Invalid or expired MFA session' });
   }
 });
 

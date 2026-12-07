@@ -136,3 +136,34 @@ test('Per-tenant API rate limiter enforces limitPerMinute', () => {
   assert.equal(r2.allowed, true);
   assert.equal(r3.allowed, false);
 });
+
+test('Payment webhook HMAC-SHA256 verification rejects tampered or missing signatures', () => {
+  const crypto = require('node:crypto');
+  const { verifyPaymentWebhookSignature } = require('../routes/payments');
+  const secret = 'rzp_webhook_secret';
+  const rawBuf = Buffer.from(JSON.stringify({ gatewayOrderId: 'ORD-1', status: 'captured' }));
+  const validSig = crypto.createHmac('sha256', secret).update(rawBuf).digest('hex');
+
+  assert.equal(verifyPaymentWebhookSignature(rawBuf, validSig, secret), true);
+  assert.equal(verifyPaymentWebhookSignature(rawBuf, 'wrong_sig', secret), false);
+  assert.equal(verifyPaymentWebhookSignature(rawBuf, validSig, ''), false);
+});
+
+test('MFA TOTP and hashed recovery code verification work and consume recovery codes', async () => {
+  const { generateSecret, generateSync } = require('otplib');
+  const { verifyUserMfaCode, hashRecoveryCode } = require('../routes/enterprise');
+
+  const secret = generateSecret();
+  const validTotp = generateSync({ secret });
+  let saved = false;
+  const fakeUser = {
+    mfa: { enabled: true, secret, recoveryCodes: [hashRecoveryCode('REC-ABCD-1234')] },
+    save: async () => { saved = true; },
+  };
+
+  assert.equal(await verifyUserMfaCode(fakeUser, validTotp), true);
+  assert.equal(await verifyUserMfaCode(fakeUser, '000000'), false);
+  assert.equal(await verifyUserMfaCode(fakeUser, 'REC-ABCD-1234'), true);
+  assert.equal(saved, true);
+  assert.equal(fakeUser.mfa.recoveryCodes.length, 0);
+});

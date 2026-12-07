@@ -2,6 +2,12 @@
 
 A comprehensive, full-stack Customer Relationship Management (CRM) system built with React and Node.js/Express. Manage your customers, products, orders, and analytics all in one powerful platform.
 
+## 🌐 Live Links
+
+- **Frontend App (Live)**: `https://prodify-crm-admin.netlify.app`
+- **Backend API (Live)**: `https://prodify-backend-cz2m.onrender.com`
+- **GitHub Repository**: [ShivamNishad0/prodify](https://github.com/ShivamNishad0/prodify)
+
 ![Prodify CRM](asset/img/Home_Page.png)
 
 ## 📋 Table of Contents
