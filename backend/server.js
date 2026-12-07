@@ -92,8 +92,10 @@ if (keycloakMiddleware) {
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/admin', require('./routes/admin'));
 app.use('/api/customers', require('./routes/customers'));
+app.use('/api/contacts', require('./routes/contacts'));
 app.use('/api/leads', require('./routes/leads'));
 app.use('/api/deals', require('./routes/deals'));
+app.use('/api/pipelines', require('./routes/pipelines'));
 app.use('/api/products', require('./routes/products'));
 app.use('/api/orders', require('./routes/orders'));
 app.use('/api/activities', require('./routes/activities'));

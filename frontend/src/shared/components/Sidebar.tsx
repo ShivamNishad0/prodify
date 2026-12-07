@@ -43,6 +43,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen }) => {
                 { name: "Analytics", icon: <FaChartLine />, path: "/analytics" },
                 { name: "Reports", icon: <FaChartLine />, path: "/reports" },
                 { name: "Customers", icon: <FaUsers />, path: "/customers" },
+                { name: "Contacts", icon: <FaUsers />, path: "/contacts" },
                 { name: "Accounts", icon: <FaBuilding />, path: "/accounts" },
                 { name: "Contracts", icon: <FaListAlt />, path: "/contracts" },
             ];
@@ -52,6 +53,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen }) => {
             return [
                 ...commonItems,
                 { name: "Leads", icon: <FaUsers />, path: "/leads" },
+                { name: "Contacts", icon: <FaUsers />, path: "/contacts" },
                 { name: "Accounts", icon: <FaBuilding />, path: "/accounts" },
                 { name: "Pipeline", icon: <FaChartLine />, path: "/pipeline" },
                 { name: "Quotations", icon: <FaDollarSign />, path: "/quotations" },
@@ -76,6 +78,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen }) => {
                 ...commonItems,
                 { name: "Tickets", icon: <FaQuestionCircle />, path: "/tickets" },
                 { name: "Customers", icon: <FaUsers />, path: "/customers" },
+                { name: "Contacts", icon: <FaUsers />, path: "/contacts" },
                 { name: "Accounts", icon: <FaBuilding />, path: "/accounts" },
                 { name: "Contracts", icon: <FaListAlt />, path: "/contracts" },
             ];
@@ -84,6 +87,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen }) => {
         if (role === 'admin') {
             return [
                 ...commonItems,
+                { name: "Contacts", icon: <FaUsers />, path: "/contacts" },
                 { name: "Accounts", icon: <FaBuilding />, path: "/accounts" },
                 { name: "Quotations", icon: <FaDollarSign />, path: "/quotations" },
                 { name: "Admin Panel", icon: <FaUserShield />, path: "/admin" },
