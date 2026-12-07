@@ -7,6 +7,7 @@ const Customer = require('../models/Customer');
 const Account = require('../models/Account');
 const Deal = require('../models/Deal');
 const Task = require('../models/Task');
+const { emitWorkflowEvent } = require('../utils/workflowEngine');
 const {
   logActivity,
   notifyUser,
@@ -198,6 +199,7 @@ router.post('/', [auth, authorizePermissions('leads.create')], async (req, res) 
     }
 
     await recordAudit({ action: 'CREATE', entity: 'Lead', entityId: lead._id, details: `Created lead "${lead.name}"`, req });
+    await emitWorkflowEvent({ organizationId: lead.organizationId, trigger: 'lead.created', payload: lead });
     res.status(201).json(lead);
   } catch (err) {
     console.error(err.message);

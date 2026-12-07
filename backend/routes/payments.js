@@ -4,6 +4,7 @@ const { authorizePermissions } = require('../middleware/roleAuth');
 const Payment = require('../models/Payment');
 const Invoice = require('../models/Invoice');
 const { scopeToOrg, sanitizeTenantBody, logActivity, notifyUser, recordAudit } = require('../utils/crmAutomation');
+const { emitWorkflowEvent } = require('../utils/workflowEngine');
 
 const router = express.Router();
 
@@ -172,6 +173,9 @@ router.post('/', [auth, authorizePermissions('payments.create')], async (req, re
     });
 
     const updatedInvoice = await syncInvoicePaymentState(invoice._id);
+    if (updatedInvoice && updatedInvoice.status === 'paid') {
+      await emitWorkflowEvent({ organizationId: updatedInvoice.organizationId, trigger: 'invoice.paid', payload: updatedInvoice });
+    }
 
     await logActivity({
       organizationId: invoice.organizationId,

@@ -102,6 +102,7 @@ app.use('/api/activities', require('./routes/activities'));
 app.use('/api/invoices', require('./routes/invoices'));
 app.use('/api/tickets', require('./routes/tickets'));
 app.use('/api/email-templates', require('./routes/emailTemplates'));
+app.use('/api/campaigns', require('./routes/campaigns'));
 
 app.use('/api/inventory', require('./routes/inventory'));
 
@@ -152,5 +153,7 @@ app.use((err, req, res, next) => {
 // --- 7. SERVER STARTUP ---
 // Connect to DB, then start the server
 connectDB().then(() => {
+    const { startWorkflowProcessor } = require('./utils/workflowEngine');
+    startWorkflowProcessor(60000);
     app.listen(PORT, () => console.log(`Server listening on port ${PORT}`));
 });

@@ -16,6 +16,7 @@ const {
   notifyUser,
   recordAudit,
 } = require('../utils/crmAutomation');
+const { emitWorkflowEvent } = require('../utils/workflowEngine');
 
 const router = express.Router();
 
@@ -545,6 +546,7 @@ router.post('/', [auth, authorizePermissions('tickets.create')], async (req, res
       id: customerId,
       performedBy: req.user.id,
     });
+    await emitWorkflowEvent({ organizationId: ticket.organizationId, trigger: 'ticket.created', payload: ticket });
 
     const populated = await Ticket.findById(ticket._id)
       .populate('customer', 'name email')

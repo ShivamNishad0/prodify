@@ -8,6 +8,7 @@ const Warehouse = require('../models/Warehouse');
 const Invoice = require('../models/Invoice');
 const Customer = require('../models/Customer');
 const { logActivity, notifyUser, scopeToOrg, sanitizeTenantBody, assertSameTenant } = require('../utils/crmAutomation');
+const { emitWorkflowEvent } = require('../utils/workflowEngine');
 
 const router = express.Router();
 
@@ -329,6 +330,7 @@ router.post('/', [auth, authorizePermissions('orders.create')], async (req, res)
       message: `Order ${order.orderNumber} created (${totals.totalAmount.toFixed(2)})`,
       type: 'success',
     });
+    await emitWorkflowEvent({ organizationId: order.organizationId, trigger: 'order.created', payload: order });
 
     const populated = await Order.findById(order._id)
       .populate('customer', 'name email')

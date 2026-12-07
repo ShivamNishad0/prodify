@@ -12,6 +12,7 @@ const {
   sanitizeTenantBody,
   recordAudit,
 } = require('../utils/crmAutomation');
+const { emitWorkflowEvent } = require('../utils/workflowEngine');
 
 const router = express.Router();
 
@@ -232,6 +233,11 @@ router.put('/:id', [auth, authorizePermissions('deals.update')], async (req, res
       .populate('assignedTo', 'name email');
 
     if (clean.stage && clean.stage !== existingDeal.stage) {
+      if (deal.stage === 'closed_won') {
+        await emitWorkflowEvent({ organizationId: deal.organizationId, trigger: 'deal.won', payload: deal });
+      } else if (deal.stage === 'closed_lost') {
+        await emitWorkflowEvent({ organizationId: deal.organizationId, trigger: 'deal.lost', payload: deal });
+      }
       if (deal.customer) {
         await logActivity({
           organizationId: req.organizationId || null,
