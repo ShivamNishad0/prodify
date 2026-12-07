@@ -7,43 +7,12 @@ const Order = require('../models/Order');
 const Invoice = require('../models/Invoice');
 const Product = require('../models/Product');
 const Inventory = require('../models/Inventory');
-const { scopeToOrg, logActivity, notifyUser, recordAudit } = require('../utils/crmAutomation');
+const Organization = require('../models/Organization');
+const Customer = require('../models/Customer');
+const { validateGSTIN, determineTaxType, computeGstTotals } = require('../utils/gst');
+const { scopeToOrg, sanitizeTenantBody, assertSameTenant, logActivity, notifyUser, recordAudit } = require('../utils/crmAutomation');
 
 const router = express.Router();
-
-function computeQuotationTotals({ items = [], taxType = 'cgst_sgst', discount = 0, shipping = 0 }) {
-  let subtotal = 0;
-  let totalTax = 0;
-
-  const normalizedItems = items.map((item) => {
-    const qty = Math.max(1, Number(item.qty) || 1);
-    const unitPrice = Math.max(0, Number(item.unitPrice) || 0);
-    const taxRate = Math.max(0, Number(item.taxRate ?? 18));
-    const lineTotal = qty * unitPrice;
-    subtotal += lineTotal;
-    if (taxType !== 'none') {
-      totalTax += (lineTotal * taxRate) / 100;
-    }
-    return {
-      product: item.product || null,
-      description: item.description || 'Item',
-      qty,
-      unitPrice,
-      taxRate,
-      total: lineTotal,
-    };
-  });
-
-  const discountVal = Math.max(0, Number(discount) || 0);
-  const shippingVal = Math.max(0, Number(shipping) || 0);
-  const cgst = taxType === 'cgst_sgst' ? Number((totalTax / 2).toFixed(2)) : 0;
-  const sgst = taxType === 'cgst_sgst' ? Number((totalTax / 2).toFixed(2)) : 0;
-  const igst = taxType === 'igst' ? Number(totalTax.toFixed(2)) : 0;
-  const taxAmount = Number((cgst + sgst + igst).toFixed(2));
-  const totalAmount = Math.max(0, Number((subtotal - discountVal + taxAmount + shippingVal).toFixed(2)));
-
-  return { normalizedItems, subtotal, cgst, sgst, igst, taxAmount, discount: discountVal, shipping: shippingVal, totalAmount };
-}
 
 // Get all quotations
 router.get('/', [auth, authorizePermissions('quotations.read')], async (req, res) => {
@@ -73,7 +42,7 @@ router.get('/', [auth, authorizePermissions('quotations.read')], async (req, res
     res.json(quotations);
   } catch (err) {
     console.error(err.message);
-    res.status(500).send('Server error');
+    res.status(500).json({ msg: 'Server error' });
   }
 });
 
@@ -88,17 +57,39 @@ router.get('/:id', [auth, authorizePermissions('quotations.read')], async (req, 
     res.json(quotation);
   } catch (err) {
     console.error(err.message);
-    res.status(500).send('Server error');
+    res.status(500).json({ msg: 'Server error' });
   }
 });
 
 // Create quotation
 router.post('/', [auth, authorizePermissions('quotations.create')], async (req, res) => {
   try {
-    const { customer, account, deal, items, taxType, discount, shipping, validUntil, terms, notes } = req.body;
+    const clean = sanitizeTenantBody(req.body);
+    const { customer, account, deal, items, taxType, taxInclusive, placeOfSupply, customerGstin, discount, shipping, validUntil, terms, notes, requireApproval } = clean;
     if (!customer) return res.status(400).json({ msg: 'Customer is required' });
+    await assertSameTenant(req, Customer, customer, 'Customer');
 
-    const totals = computeQuotationTotals({ items, taxType, discount, shipping });
+    if (customerGstin) {
+      const gstCheck = validateGSTIN(customerGstin);
+      if (!gstCheck.valid) return res.status(400).json({ msg: 'Invalid Customer GSTIN format' });
+    }
+
+    const org = req.organizationId ? await Organization.findById(req.organizationId).select('gstin') : null;
+    const resolvedTaxType = determineTaxType({
+      supplierGstin: org?.gstin || '',
+      customerGstin: customerGstin || '',
+      placeOfSupplyCode: placeOfSupply || '',
+      requestedTaxType: taxType || 'cgst_sgst',
+    });
+
+    const totals = computeGstTotals({
+      items,
+      taxType: resolvedTaxType,
+      taxInclusive: Boolean(taxInclusive),
+      discount,
+      shipping,
+    });
+
     const quotation = await Quotation.create({
       organizationId: req.organizationId || null,
       customer,
@@ -106,7 +97,10 @@ router.post('/', [auth, authorizePermissions('quotations.create')], async (req, 
       deal: deal || null,
       items: totals.normalizedItems,
       subtotal: totals.subtotal,
-      taxType: taxType || 'cgst_sgst',
+      taxType: resolvedTaxType,
+      taxInclusive: Boolean(taxInclusive),
+      placeOfSupply: placeOfSupply || '',
+      customerGstin: customerGstin ? customerGstin.toUpperCase() : '',
       cgst: totals.cgst,
       sgst: totals.sgst,
       igst: totals.igst,
@@ -114,6 +108,8 @@ router.post('/', [auth, authorizePermissions('quotations.create')], async (req, 
       discount: totals.discount,
       shipping: totals.shipping,
       totalAmount: totals.totalAmount,
+      status: requireApproval ? 'pending_approval' : 'draft',
+      approval: { status: requireApproval ? 'pending' : 'not_required' },
       validUntil: validUntil || new Date(Date.now() + 15 * 24 * 60 * 60 * 1000),
       terms: terms || '',
       notes: notes || '',
@@ -123,41 +119,193 @@ router.post('/', [auth, authorizePermissions('quotations.create')], async (req, 
     res.status(201).json(quotation);
   } catch (err) {
     console.error(err.message);
-    res.status(500).send('Server error');
+    if (err.status) return res.status(err.status).json({ msg: err.message });
+    res.status(500).json({ msg: 'Server error' });
   }
 });
 
-// Update quotation
+// Update quotation (snapshots previous revision)
 router.put('/:id', [auth, authorizePermissions('quotations.update')], async (req, res) => {
   try {
     const existing = await Quotation.findOne(scopeToOrg(req, { _id: req.params.id }));
     if (!existing) return res.status(404).json({ msg: 'Quotation not found' });
 
-    const updateData = { ...req.body };
-    if (req.body.items) {
-      const totals = computeQuotationTotals({
-        items: req.body.items,
-        taxType: req.body.taxType || existing.taxType,
-        discount: req.body.discount ?? existing.discount,
-        shipping: req.body.shipping ?? existing.shipping,
-      });
-      Object.assign(updateData, {
-        items: totals.normalizedItems,
-        subtotal: totals.subtotal,
-        cgst: totals.cgst,
-        sgst: totals.sgst,
-        igst: totals.igst,
-        taxAmount: totals.taxAmount,
-        totalAmount: totals.totalAmount,
-      });
+    const clean = sanitizeTenantBody(req.body);
+    if (clean.customerGstin) {
+      const gstCheck = validateGSTIN(clean.customerGstin);
+      if (!gstCheck.valid) return res.status(400).json({ msg: 'Invalid Customer GSTIN format' });
     }
 
-    const quotation = await Quotation.findByIdAndUpdate(req.params.id, { $set: updateData }, { new: true });
-    await recordAudit({ action: 'UPDATE', entity: 'Quotation', entityId: quotation._id, details: `Updated quotation ${quotation.quotationNumber}`, req });
+    if (clean.items) {
+      existing.revisions.push({
+        revisionNumber: existing.revisionNumber || 1,
+        items: existing.items,
+        subtotal: existing.subtotal,
+        taxAmount: existing.taxAmount,
+        totalAmount: existing.totalAmount,
+        editedBy: req.user.id,
+        note: clean.revisionNote || 'Updated quotation',
+        editedAt: new Date(),
+      });
+      existing.revisionNumber = (existing.revisionNumber || 1) + 1;
+
+      const totals = computeGstTotals({
+        items: clean.items,
+        taxType: clean.taxType || existing.taxType,
+        taxInclusive: clean.taxInclusive !== undefined ? Boolean(clean.taxInclusive) : existing.taxInclusive,
+        discount: clean.discount ?? existing.discount,
+        shipping: clean.shipping ?? existing.shipping,
+      });
+      existing.items = totals.normalizedItems;
+      existing.subtotal = totals.subtotal;
+      existing.cgst = totals.cgst;
+      existing.sgst = totals.sgst;
+      existing.igst = totals.igst;
+      existing.taxAmount = totals.taxAmount;
+      existing.discount = totals.discount;
+      existing.shipping = totals.shipping;
+      existing.totalAmount = totals.totalAmount;
+    }
+
+    ['taxType', 'taxInclusive', 'placeOfSupply', 'customerGstin', 'validUntil', 'terms', 'notes', 'status'].forEach((f) => {
+      if (clean[f] !== undefined) existing[f] = clean[f];
+    });
+
+    await existing.save();
+    await recordAudit({ action: 'UPDATE', entity: 'Quotation', entityId: existing._id, details: `Updated quotation ${existing.quotationNumber} (rev ${existing.revisionNumber})`, req });
+    res.json(existing);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+// Approval workflow
+router.post('/:id/approve', [auth, authorizePermissions('quotations.update')], async (req, res) => {
+  try {
+    const quotation = await Quotation.findOne(scopeToOrg(req, { _id: req.params.id }));
+    if (!quotation) return res.status(404).json({ msg: 'Quotation not found' });
+
+    quotation.approval = {
+      status: 'approved',
+      approvedBy: req.user.id,
+      approvedAt: new Date(),
+      note: req.body.note || 'Approved',
+    };
+    quotation.status = 'approved';
+    await quotation.save();
     res.json(quotation);
   } catch (err) {
     console.error(err.message);
-    res.status(500).send('Server error');
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+// Send quotation to customer (email sharing)
+router.post('/:id/send', [auth, authorizePermissions('quotations.update')], async (req, res) => {
+  try {
+    const quotation = await Quotation.findOne(scopeToOrg(req, { _id: req.params.id })).populate('customer', 'name email');
+    if (!quotation) return res.status(404).json({ msg: 'Quotation not found' });
+
+    quotation.status = 'sent';
+    quotation.sentAt = new Date();
+    await quotation.save();
+
+    await logActivity({
+      organizationId: quotation.organizationId,
+      type: 'email',
+      description: `Quotation ${quotation.quotationNumber} shared with ${quotation.customer?.email || 'customer'}`,
+      model: 'Customer',
+      id: quotation.customer?._id || quotation.customer,
+      performedBy: req.user.id,
+    });
+
+    res.json({ quotation, msg: `Quotation ${quotation.quotationNumber} marked as sent` });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+// Customer Acceptance / Rejection
+router.post('/:id/accept', [auth, authorizePermissions('quotations.update')], async (req, res) => {
+  try {
+    const quotation = await Quotation.findOne(scopeToOrg(req, { _id: req.params.id }));
+    if (!quotation) return res.status(404).json({ msg: 'Quotation not found' });
+    quotation.status = 'accepted';
+    quotation.respondedAt = new Date();
+    await quotation.save();
+    res.json(quotation);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+router.post('/:id/reject', [auth, authorizePermissions('quotations.update')], async (req, res) => {
+  try {
+    const quotation = await Quotation.findOne(scopeToOrg(req, { _id: req.params.id }));
+    if (!quotation) return res.status(404).json({ msg: 'Quotation not found' });
+    quotation.status = 'rejected';
+    quotation.respondedAt = new Date();
+    quotation.rejectionReason = req.body.reason || '';
+    await quotation.save();
+    res.json(quotation);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+// Convert quotation directly to GST Invoice
+router.post('/:id/convert-to-invoice', [auth, authorizePermissions('quotations.update', 'invoices.create')], async (req, res) => {
+  try {
+    const quotation = await Quotation.findOne(scopeToOrg(req, { _id: req.params.id }));
+    if (!quotation) return res.status(404).json({ msg: 'Quotation not found' });
+    if (quotation.convertedInvoice) {
+      return res.status(400).json({ msg: 'Quotation already converted to an invoice' });
+    }
+
+    const dueDate = new Date();
+    dueDate.setDate(dueDate.getDate() + 14);
+    const invoice = await Invoice.create({
+      organizationId: req.organizationId || quotation.organizationId || null,
+      customer: quotation.customer,
+      items: quotation.items.map((i) => ({
+        description: i.description,
+        hsnSac: i.hsnSac || '',
+        qty: i.qty,
+        unitPrice: i.unitPrice,
+        taxRate: i.taxRate,
+        taxAmount: i.taxAmount || 0,
+        total: i.total,
+      })),
+      subtotal: quotation.subtotal,
+      taxType: quotation.taxType,
+      taxInclusive: quotation.taxInclusive,
+      placeOfSupply: quotation.placeOfSupply,
+      customerGstin: quotation.customerGstin,
+      cgst: quotation.cgst,
+      sgst: quotation.sgst,
+      igst: quotation.igst,
+      taxAmount: quotation.taxAmount,
+      discount: quotation.discount,
+      shipping: quotation.shipping,
+      totalAmount: quotation.totalAmount,
+      balanceDue: quotation.totalAmount,
+      status: 'draft',
+      dueDate,
+      notes: `Generated from Quotation ${quotation.quotationNumber}`,
+    });
+
+    quotation.status = 'accepted';
+    quotation.convertedInvoice = invoice._id;
+    await quotation.save();
+
+    res.json({ quotation, invoice });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
   }
 });
 
@@ -172,24 +320,32 @@ router.post('/:id/convert-to-order', [auth, authorizePermissions('quotations.upd
 
     const orderItems = quotation.items
       .filter((i) => i.product)
-      .map((i) => ({ product: i.product, quantity: i.qty, price: i.unitPrice }));
+      .map((i) => ({ product: i.product, title: i.description, quantity: i.qty, price: i.unitPrice }));
 
     const order = await Order.create({
       organizationId: req.organizationId || quotation.organizationId || null,
       customer: quotation.customer,
       items: orderItems,
+      subtotal: quotation.subtotal,
+      taxAmount: quotation.taxAmount,
+      discountAmount: quotation.discount,
+      shippingFee: quotation.shipping,
       totalAmount: quotation.totalAmount,
       status: 'processing',
     });
 
     for (const item of orderItems) {
-      await Product.findByIdAndUpdate(item.product, { $inc: { quantity: -item.quantity } });
-      const inv = await Inventory.findOne({ product: item.product });
-      if (inv) {
-        inv.quantity = Math.max(0, inv.quantity - item.quantity);
-        inv.history.push({ type: 'out', quantity: item.quantity, reason: `Quotation ${quotation.quotationNumber} converted`, performedBy: req.user?.id });
-        await inv.save();
-      }
+      await Product.findOneAndUpdate(
+        scopeToOrg(req, { _id: item.product, quantity: { $gte: item.quantity } }),
+        { $inc: { quantity: -item.quantity } }
+      );
+      await Inventory.findOneAndUpdate(
+        scopeToOrg(req, { product: item.product, quantity: { $gte: item.quantity } }),
+        {
+          $inc: { quantity: -item.quantity },
+          $push: { history: { type: 'out', quantity: item.quantity, reason: `Quotation ${quotation.quotationNumber} converted`, performedBy: req.user?.id } },
+        }
+      );
     }
 
     const dueDate = new Date();
@@ -200,17 +356,24 @@ router.post('/:id/convert-to-order', [auth, authorizePermissions('quotations.upd
       order: order._id,
       items: quotation.items.map((i) => ({
         description: i.description,
+        hsnSac: i.hsnSac || '',
         qty: i.qty,
         unitPrice: i.unitPrice,
+        taxRate: i.taxRate,
+        taxAmount: i.taxAmount || 0,
         total: i.total,
       })),
       subtotal: quotation.subtotal,
       taxType: quotation.taxType,
+      taxInclusive: quotation.taxInclusive,
+      placeOfSupply: quotation.placeOfSupply,
+      customerGstin: quotation.customerGstin,
       cgst: quotation.cgst,
       sgst: quotation.sgst,
       igst: quotation.igst,
       taxAmount: quotation.taxAmount,
       discount: quotation.discount,
+      shipping: quotation.shipping,
       totalAmount: quotation.totalAmount,
       balanceDue: quotation.totalAmount,
       status: 'draft',
@@ -220,22 +383,24 @@ router.post('/:id/convert-to-order', [auth, authorizePermissions('quotations.upd
 
     quotation.status = 'accepted';
     quotation.convertedOrder = order._id;
+    quotation.convertedInvoice = invoice._id;
     await quotation.save();
 
     await logActivity({
+      organizationId: quotation.organizationId,
       type: 'order',
       description: `Quotation ${quotation.quotationNumber} converted to Order & GST Invoice ${invoice.invoiceNumber}`,
       model: 'Customer',
       id: quotation.customer,
       performedBy: req.user?.id,
     });
-    await notifyUser({ userId: req.user?.id, message: `Quotation ${quotation.quotationNumber} converted to Order & Invoice`, type: 'success' });
+    await notifyUser({ organizationId: quotation.organizationId, userId: req.user?.id, message: `Quotation ${quotation.quotationNumber} converted to Order & Invoice`, type: 'success' });
     await recordAudit({ action: 'UPDATE', entity: 'Quotation', entityId: quotation._id, details: `Converted ${quotation.quotationNumber} to Order ${order._id}`, req });
 
     res.json({ quotation, order, invoice });
   } catch (err) {
     console.error(err.message);
-    res.status(500).send('Server error');
+    res.status(500).json({ msg: 'Server error' });
   }
 });
 
@@ -253,7 +418,7 @@ router.get('/:id/pdf', [auth, authorizePermissions('quotations.read')], async (r
     doc.pipe(res);
 
     doc.fontSize(20).text('QUOTATION', { align: 'right' });
-    doc.fontSize(10).text(`Quotation #: ${quotation.quotationNumber}`, { align: 'right' });
+    doc.fontSize(10).text(`Quotation #: ${quotation.quotationNumber} (Rev ${quotation.revisionNumber || 1})`, { align: 'right' });
     doc.text(`Status: ${quotation.status.toUpperCase()}`, { align: 'right' });
     if (quotation.validUntil) {
       doc.text(`Valid Until: ${new Date(quotation.validUntil).toLocaleDateString()}`, { align: 'right' });
@@ -263,12 +428,12 @@ router.get('/:id/pdf', [auth, authorizePermissions('quotations.read')], async (r
     doc.fontSize(12).text('Prepared For:');
     doc.fontSize(10).text(quotation.customer?.name || 'Customer');
     if (quotation.account?.name) doc.text(`Company: ${quotation.account.name}`);
-    if (quotation.account?.gstin) doc.text(`GSTIN: ${quotation.account.gstin}`);
+    if (quotation.customerGstin || quotation.account?.gstin) doc.text(`GSTIN: ${quotation.customerGstin || quotation.account.gstin}`);
     if (quotation.customer?.email) doc.text(quotation.customer.email);
     doc.moveDown();
 
     quotation.items.forEach((item) => {
-      doc.text(`${item.description} | Qty: ${item.qty} x ${item.unitPrice.toFixed(2)} (Tax ${item.taxRate}%) = ${item.total.toFixed(2)}`);
+      doc.text(`${item.description}${item.hsnSac ? ` [HSN/SAC: ${item.hsnSac}]` : ''} | Qty: ${item.qty} x ${item.unitPrice.toFixed(2)} (Tax ${item.taxRate}%) = ${item.total.toFixed(2)}`);
     });
     doc.moveDown();
 
@@ -290,7 +455,7 @@ router.get('/:id/pdf', [auth, authorizePermissions('quotations.read')], async (r
     doc.end();
   } catch (err) {
     console.error(err.message);
-    res.status(500).send('Server error generating PDF');
+    res.status(500).json({ msg: 'Server error generating PDF' });
   }
 });
 
@@ -307,7 +472,7 @@ router.delete('/:id', [auth, authorizePermissions('quotations.delete')], async (
     res.json({ msg: 'Quotation archived' });
   } catch (err) {
     console.error(err.message);
-    res.status(500).send('Server error');
+    res.status(500).json({ msg: 'Server error' });
   }
 });
 

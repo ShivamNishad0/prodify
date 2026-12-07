@@ -3,7 +3,7 @@ const auth = require('../middleware/auth');
 const { authorizePermissions } = require('../middleware/roleAuth');
 const Payment = require('../models/Payment');
 const Invoice = require('../models/Invoice');
-const { scopeToOrg, logActivity, notifyUser, recordAudit } = require('../utils/crmAutomation');
+const { scopeToOrg, sanitizeTenantBody, logActivity, notifyUser, recordAudit } = require('../utils/crmAutomation');
 
 const router = express.Router();
 
@@ -12,10 +12,10 @@ async function syncInvoicePaymentState(invoiceId) {
   if (!invoice) return null;
 
   const completedPayments = await Payment.find({ invoice: invoiceId, status: 'completed' });
-  const paidAmount = completedPayments.reduce((sum, p) => sum + p.amount, 0);
+  const paidAmount = completedPayments.reduce((sum, p) => sum + Math.max(0, p.amount - (p.refundAmount || 0)), 0);
   const balanceDue = Math.max(0, Number((invoice.totalAmount - paidAmount).toFixed(2)));
 
-  invoice.paidAmount = paidAmount;
+  invoice.paidAmount = Number(paidAmount.toFixed(2));
   invoice.balanceDue = balanceDue;
 
   if (paidAmount >= invoice.totalAmount && invoice.totalAmount > 0) {
@@ -32,30 +32,126 @@ async function syncInvoicePaymentState(invoiceId) {
   return invoice;
 }
 
+// Reconciliation summary
+router.get('/reconciliation/summary', [auth, authorizePermissions('payments.read')], async (req, res) => {
+  try {
+    const payments = await Payment.find(scopeToOrg(req, {})).lean();
+    let totalCompleted = 0;
+    let totalRefunded = 0;
+    let reconciledAmount = 0;
+    let unreconciledCount = 0;
+
+    for (const p of payments) {
+      if (p.status === 'completed') {
+        totalCompleted += p.amount;
+        if (p.reconciled) reconciledAmount += p.amount;
+        else unreconciledCount += 1;
+      } else if (p.status === 'refunded') {
+        totalRefunded += p.refundAmount || p.amount;
+      }
+    }
+
+    res.json({
+      totalTransactions: payments.length,
+      totalCompleted: Number(totalCompleted.toFixed(2)),
+      totalRefunded: Number(totalRefunded.toFixed(2)),
+      reconciledAmount: Number(reconciledAmount.toFixed(2)),
+      unreconciledCount,
+    });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
 // Get payments
 router.get('/', [auth, authorizePermissions('payments.read')], async (req, res) => {
   try {
-    const { invoice, customer } = req.query;
+    const { invoice, customer, status, reconciled } = req.query;
     const query = scopeToOrg(req, {});
     if (invoice) query.invoice = invoice;
     if (customer) query.customer = customer;
+    if (status) query.status = status;
+    if (reconciled === 'true') query.reconciled = true;
+    if (reconciled === 'false') query.reconciled = false;
 
     const payments = await Payment.find(query)
-      .populate('invoice', 'invoiceNumber totalAmount status')
+      .populate('invoice', 'invoiceNumber totalAmount balanceDue status')
       .populate('customer', 'name email')
       .populate('recordedBy', 'name')
       .sort({ paidAt: -1 });
     res.json(payments);
   } catch (err) {
     console.error(err.message);
-    res.status(500).send('Server error');
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+// Initiate gateway payment intent (Razorpay / Stripe / UPI)
+router.post('/gateway/initiate', [auth, authorizePermissions('payments.create')], async (req, res) => {
+  try {
+    const { invoice: invoiceId, amount, gateway = 'razorpay', method = 'upi' } = req.body;
+    const invoice = await Invoice.findOne(scopeToOrg(req, { _id: invoiceId }));
+    if (!invoice) return res.status(404).json({ msg: 'Invoice not found' });
+
+    const payAmount = Number(amount || invoice.balanceDue || invoice.totalAmount);
+    if (!Number.isFinite(payAmount) || payAmount <= 0) {
+      return res.status(400).json({ msg: 'Positive payment amount is required' });
+    }
+
+    const gatewayOrderId = `${gateway.toUpperCase()}-ORD-${Date.now()}`;
+    const payment = await Payment.create({
+      organizationId: req.organizationId || invoice.organizationId || null,
+      invoice: invoice._id,
+      customer: invoice.customer,
+      amount: payAmount,
+      method,
+      gateway,
+      gatewayOrderId,
+      status: 'pending',
+      recordedBy: req.user.id,
+    });
+
+    res.status(201).json({
+      payment,
+      gatewayOrderId,
+      upiLink: method === 'upi' ? `upi://pay?pa=prodify@upi&pn=Prodify&tr=${gatewayOrderId}&am=${payAmount.toFixed(2)}&cu=INR` : null,
+    });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+// Payment gateway status webhook
+router.post('/webhook', async (req, res) => {
+  try {
+    const { gatewayOrderId, gatewayPaymentId, status } = req.body;
+    if (!gatewayOrderId || !status) {
+      return res.status(400).json({ msg: 'gatewayOrderId and status are required' });
+    }
+
+    const payment = await Payment.findOne({ gatewayOrderId });
+    if (!payment) return res.status(404).json({ msg: 'Payment record not found' });
+
+    payment.gatewayPaymentId = gatewayPaymentId || payment.gatewayPaymentId;
+    payment.status = status === 'captured' || status === 'succeeded' || status === 'completed' ? 'completed' : 'failed';
+    if (payment.status === 'completed') payment.paidAt = new Date();
+    await payment.save();
+
+    const updatedInvoice = await syncInvoicePaymentState(payment.invoice);
+    res.json({ payment, invoice: updatedInvoice });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
   }
 });
 
 // Record payment (full or partial) against an invoice
 router.post('/', [auth, authorizePermissions('payments.create')], async (req, res) => {
   try {
-    const { invoice: invoiceId, amount, method, referenceId, notes } = req.body;
+    const clean = sanitizeTenantBody(req.body);
+    const { invoice: invoiceId, amount, method, gateway, referenceId, notes } = clean;
     if (!invoiceId || !amount || Number(amount) <= 0) {
       return res.status(400).json({ msg: 'Valid invoice and positive amount are required' });
     }
@@ -69,6 +165,7 @@ router.post('/', [auth, authorizePermissions('payments.create')], async (req, re
       customer: invoice.customer,
       amount: Number(amount),
       method: method || 'bank_transfer',
+      gateway: gateway || 'manual',
       referenceId: referenceId || '',
       notes: notes || '',
       recordedBy: req.user?.id,
@@ -77,6 +174,7 @@ router.post('/', [auth, authorizePermissions('payments.create')], async (req, re
     const updatedInvoice = await syncInvoicePaymentState(invoice._id);
 
     await logActivity({
+      organizationId: invoice.organizationId,
       type: 'order',
       description: `Payment of ${Number(amount).toFixed(2)} recorded for ${invoice.invoiceNumber} (${method || 'bank_transfer'})`,
       model: 'Customer',
@@ -84,6 +182,7 @@ router.post('/', [auth, authorizePermissions('payments.create')], async (req, re
       performedBy: req.user?.id,
     });
     await notifyUser({
+      organizationId: invoice.organizationId,
       userId: req.user?.id,
       message: `Payment received for ${invoice.invoiceNumber}: ${Number(amount).toFixed(2)}`,
       type: 'success',
@@ -93,27 +192,56 @@ router.post('/', [auth, authorizePermissions('payments.create')], async (req, re
     res.status(201).json({ payment, invoice: updatedInvoice });
   } catch (err) {
     console.error(err.message);
-    res.status(500).send('Server error');
+    res.status(500).json({ msg: 'Server error' });
   }
 });
 
-// Refund a payment
+// Reconcile a payment
+router.post('/:id/reconcile', [auth, authorizePermissions('payments.update')], async (req, res) => {
+  try {
+    const payment = await Payment.findOneAndUpdate(
+      scopeToOrg(req, { _id: req.params.id }),
+      {
+        reconciled: true,
+        reconciledAt: new Date(),
+        reconciledBy: req.user.id,
+      },
+      { new: true }
+    );
+    if (!payment) return res.status(404).json({ msg: 'Payment not found' });
+    res.json(payment);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+// Refund a payment (full or partial)
 router.post('/:id/refund', [auth, authorizePermissions('payments.update')], async (req, res) => {
   try {
     const payment = await Payment.findOne(scopeToOrg(req, { _id: req.params.id }));
     if (!payment) return res.status(404).json({ msg: 'Payment not found' });
     if (payment.status === 'refunded') return res.status(400).json({ msg: 'Payment is already refunded' });
 
-    payment.status = 'refunded';
+    const refundAmt = req.body.amount !== undefined
+      ? Math.min(payment.amount, Math.max(0.01, Number(req.body.amount)))
+      : payment.amount;
+
+    payment.refundAmount = refundAmt;
+    payment.refundReason = req.body.reason || 'Refunded';
+    payment.refundedAt = new Date();
+    if (refundAmt >= payment.amount) {
+      payment.status = 'refunded';
+    }
     await payment.save();
 
     const updatedInvoice = await syncInvoicePaymentState(payment.invoice);
-    await recordAudit({ action: 'UPDATE', entity: 'Payment', entityId: payment._id, details: `Refunded payment ${payment.amount}`, req });
+    await recordAudit({ action: 'UPDATE', entity: 'Payment', entityId: payment._id, details: `Refunded ${refundAmt} on payment ${payment._id}`, req });
 
     res.json({ payment, invoice: updatedInvoice });
   } catch (err) {
     console.error(err.message);
-    res.status(500).send('Server error');
+    res.status(500).json({ msg: 'Server error' });
   }
 });
 
