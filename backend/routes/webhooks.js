@@ -29,6 +29,28 @@ async function sendWebhookRequest(webhook, event, payload) {
   }
 }
 
+function verifyWebhookSignature(rawBody, signature, secret) {
+  if (!rawBody || !signature || !secret) return false;
+  const payloadStr = typeof rawBody === 'string' ? rawBody : JSON.stringify(rawBody);
+  const expected = crypto.createHmac('sha256', secret).update(payloadStr).digest('hex');
+  const sigBuf = Buffer.from(String(signature), 'utf8');
+  const expBuf = Buffer.from(expected, 'utf8');
+  if (sigBuf.length !== expBuf.length) return false;
+  return crypto.timingSafeEqual(sigBuf, expBuf);
+}
+
+async function dispatchTenantWebhooks(organizationId, event, payload) {
+  try {
+    const orgFilter = organizationId
+      ? { organizationId }
+      : { $or: [{ organizationId: null }, { organizationId: { $exists: false } }] };
+    const hooks = await Webhook.find({ ...orgFilter, isActive: true, events: { $in: [event, '*'] } });
+    await Promise.all(hooks.map((h) => sendWebhookRequest(h, event, payload)));
+  } catch (err) {
+    console.warn('dispatchTenantWebhooks warning:', err.message);
+  }
+}
+
 // Get all webhooks
 router.get('/', [auth, authorizeRoles('admin', 'CEO')], async (req, res) => {
   try {
@@ -88,5 +110,14 @@ router.delete('/:id', [auth, authorizeRoles('admin', 'CEO')], async (req, res) =
   }
 });
 
+// Verify webhook HMAC-SHA256 signature
+router.post('/verify-signature', auth, (req, res) => {
+  const { payload, signature, secret } = req.body;
+  const valid = verifyWebhookSignature(payload, signature, secret);
+  res.json({ valid });
+});
+
 module.exports = router;
 module.exports.sendWebhookRequest = sendWebhookRequest;
+module.exports.verifyWebhookSignature = verifyWebhookSignature;
+module.exports.dispatchTenantWebhooks = dispatchTenantWebhooks;

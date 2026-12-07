@@ -79,6 +79,11 @@ const userSchema = new mongoose.Schema({
     enum: ['local', 'keycloak'],
     default: 'local',
   },
+  mfa: {
+    enabled: { type: Boolean, default: false },
+    secret: { type: String, default: '' },
+    recoveryCodes: [{ type: String }],
+  },
   isWebsiteUser: {
     type: Boolean,
     default: false,

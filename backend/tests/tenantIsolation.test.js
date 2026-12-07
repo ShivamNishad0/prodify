@@ -113,3 +113,26 @@ test('scopeRecordAccess restricts own-scoped roles to their own or unassigned re
   assert.equal(scoped.organizationId.toString(), orgId);
   assert.ok(Array.isArray(scoped.$or));
 });
+
+test('Webhook HMAC-SHA256 signature verification rejects tampered payloads', () => {
+  const crypto = require('node:crypto');
+  const { verifyWebhookSignature } = require('../routes/webhooks');
+  const secret = 'whsec_test_secret';
+  const payload = JSON.stringify({ event: 'deal.won', value: 1000 });
+  const validSig = crypto.createHmac('sha256', secret).update(payload).digest('hex');
+
+  assert.equal(verifyWebhookSignature(payload, validSig, secret), true);
+  assert.equal(verifyWebhookSignature(payload, 'invalid_sig', secret), false);
+});
+
+test('Per-tenant API rate limiter enforces limitPerMinute', () => {
+  const { checkTenantRateLimit } = require('../middleware/apiKeyAuth');
+  const tenantKey = `tenant-test-${Date.now()}`;
+  const r1 = checkTenantRateLimit(tenantKey, 2);
+  const r2 = checkTenantRateLimit(tenantKey, 2);
+  const r3 = checkTenantRateLimit(tenantKey, 2);
+
+  assert.equal(r1.allowed, true);
+  assert.equal(r2.allowed, true);
+  assert.equal(r3.allowed, false);
+});

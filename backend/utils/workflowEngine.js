@@ -9,6 +9,7 @@ const Ticket = require('../models/Ticket');
 const Order = require('../models/Order');
 const CommunicationLog = require('../models/CommunicationLog');
 const { notifyUser, logActivity } = require('./crmAutomation');
+const { dispatchTenantWebhooks } = require('../routes/webhooks');
 
 const TRIGGER_REGISTRY = [
   { key: 'lead.created', label: 'New Lead Created', entity: 'Lead', fields: ['source', 'status', 'score', 'estimatedValue', 'email'] },
@@ -368,6 +369,7 @@ async function emitWorkflowEvent({ organizationId = null, trigger, payload = {} 
 
     setImmediate(() => {
       processWorkflowQueue({ limit: 10 }).catch((e) => console.warn('Workflow processor warning:', e.message));
+      dispatchTenantWebhooks(organizationId, trigger, plainPayload).catch(() => {});
     });
 
     return jobs;

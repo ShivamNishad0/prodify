@@ -8,9 +8,13 @@ const User = require('../models/User');
 const AuditLog = require('../models/AuditLog');
 const Invite = require('../models/Invite');
 const Role = require('../models/Role');
+const Document = require('../models/Document');
+const SubscriptionInvoice = require('../models/SubscriptionInvoice');
 const auth = require('../middleware/auth');
 const { authorizeRoles, authorizePlatformAdmin, ROLE_PERMISSIONS } = require('../middleware/roleAuth');
-const { recordAudit } = require('../utils/crmAutomation');
+const { PLAN_CATALOG, getPlanConfig } = require('../utils/plans');
+const { validateGSTIN } = require('../utils/gst');
+const { recordAudit, notifyUser } = require('../utils/crmAutomation');
 
 const router = express.Router();
 
@@ -238,6 +242,19 @@ router.post('/invites', [auth, authorizeRoles('admin', 'CEO', 'Manager')], async
       return res.status(400).json({ msg: 'A user with this email already exists' });
     }
 
+    // Enforce plan user seat limit
+    const org = await Organization.findById(req.organizationId);
+    const maxUsers = org?.limits?.maxUsers || getPlanConfig(org?.subscription?.plan || 'free').maxUsers;
+    const [activeUsers, pendingInvites] = await Promise.all([
+      User.countDocuments({ organizationId: req.organizationId, isActive: true }),
+      Invite.countDocuments({ organizationId: req.organizationId, status: 'pending' }),
+    ]);
+    if (activeUsers + pendingInvites >= maxUsers) {
+      return res.status(403).json({
+        msg: `User seat limit reached (${activeUsers + pendingInvites}/${maxUsers}). Upgrade your subscription plan to invite more users.`,
+      });
+    }
+
     const token = crypto.randomBytes(24).toString('hex');
     const invite = await Invite.create({
       organizationId: req.organizationId,
@@ -444,6 +461,271 @@ router.put('/members/:userId/permissions', [auth, authorizeRoles('Organization O
   } catch (err) {
     console.error(err.message);
     res.status(500).send('Server error');
+  }
+});
+
+// ==========================================
+// SaaS Subscription Plans, Billing & Verification
+// ==========================================
+router.get('/plans', (req, res) => {
+  res.json(Object.values(PLAN_CATALOG));
+});
+
+router.post('/current/verify', [auth, authorizeRoles('Organization Owner', 'admin')], async (req, res) => {
+  try {
+    if (!req.organizationId) return res.status(400).json({ msg: 'No organization linked' });
+    const org = await Organization.findById(req.organizationId);
+    if (!org) return res.status(404).json({ msg: 'Organization not found' });
+
+    const gstinToCheck = req.body.gstin || org.gstin || '';
+    const gstCheck = validateGSTIN(gstinToCheck);
+    if (gstinToCheck && !gstCheck.valid) {
+      return res.status(400).json({ msg: 'Invalid GSTIN format' });
+    }
+
+    if (gstinToCheck) org.gstin = gstCheck.normalized;
+    org.verification = {
+      status: 'verified',
+      verifiedAt: new Date(),
+      gstinVerified: Boolean(gstinToCheck && gstCheck.valid),
+    };
+    await org.save();
+
+    await recordAudit({ action: 'UPDATE', entity: 'Organization', entityId: org._id, details: 'Organization verified', req });
+    res.json(org);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+router.get('/current/subscription', auth, async (req, res) => {
+  try {
+    if (!req.organizationId) return res.status(404).json({ msg: 'No organization linked' });
+    const org = await Organization.findById(req.organizationId);
+    if (!org) return res.status(404).json({ msg: 'Organization not found' });
+
+    const planCfg = getPlanConfig(org.subscription?.plan || 'free');
+    const [usedSeats, docs, invoices] = await Promise.all([
+      User.countDocuments({ organizationId: org._id, isActive: true }),
+      Document.find({ organizationId: org._id }).select('size').lean(),
+      SubscriptionInvoice.find({ organizationId: org._id }).sort({ createdAt: -1 }).limit(20),
+    ]);
+    const usedStorageMB = Number((docs.reduce((s, d) => s + (d.size || 0), 0) / (1024 * 1024)).toFixed(2));
+
+    res.json({
+      organization: org,
+      planConfig: planCfg,
+      usage: {
+        users: usedSeats,
+        maxUsers: org.limits?.maxUsers || planCfg.maxUsers,
+        storageMB: usedStorageMB,
+        maxStorageMB: org.limits?.maxStorageMB || planCfg.maxStorageMB,
+      },
+      invoices,
+    });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+router.post('/current/subscribe', [auth, authorizeRoles('Organization Owner', 'admin')], async (req, res) => {
+  try {
+    if (!req.organizationId) return res.status(400).json({ msg: 'No organization linked' });
+    const org = await Organization.findById(req.organizationId);
+    if (!org) return res.status(404).json({ msg: 'Organization not found' });
+
+    const { plan, billingCycle = 'monthly', paymentMethod = 'card', gateway = 'razorpay', simulateFailure = false } = req.body;
+    const planCfg = PLAN_CATALOG[plan];
+    if (!planCfg) return res.status(400).json({ msg: 'Invalid subscription plan' });
+
+    const baseAmount = billingCycle === 'yearly' ? planCfg.yearlyPrice : planCfg.monthlyPrice;
+    const taxAmount = Number(((baseAmount * 18) / 100).toFixed(2));
+    const totalAmount = Number((baseAmount + taxAmount).toFixed(2));
+    const now = new Date();
+    const periodEnd = new Date(now);
+    periodEnd.setDate(periodEnd.getDate() + (billingCycle === 'yearly' ? 365 : 30));
+
+    if (simulateFailure && baseAmount > 0) {
+      org.subscription.status = 'grace_period';
+      org.subscription.gracePeriodEndsAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+      org.subscription.failedPaymentCount = (org.subscription.failedPaymentCount || 0) + 1;
+      await org.save();
+
+      const failedInv = await SubscriptionInvoice.create({
+        organizationId: org._id,
+        plan,
+        billingCycle,
+        amount: baseAmount,
+        taxAmount,
+        totalAmount,
+        status: 'failed',
+        gateway,
+        paymentMethod,
+        failureReason: 'Payment gateway declined transaction (7-day grace period active)',
+        periodStart: now,
+        periodEnd,
+      });
+
+      await notifyUser({
+        organizationId: org._id,
+        userId: org.owner || req.user.id,
+        type: 'warning',
+        message: `Subscription payment failed. A 7-day grace period is active until ${org.subscription.gracePeriodEndsAt.toLocaleDateString()}.`,
+      });
+
+      return res.status(402).json({ msg: 'Payment failed; grace period activated', organization: org, invoice: failedInv });
+    }
+
+    org.subscription.plan = plan;
+    org.subscription.status = 'active';
+    org.subscription.billingCycle = billingCycle;
+    org.subscription.currentPeriodStart = now;
+    org.subscription.currentPeriodEnd = periodEnd;
+    org.subscription.gracePeriodEndsAt = null;
+    org.subscription.paymentMethod = paymentMethod;
+    org.subscription.lastPaymentAt = now;
+    org.subscription.failedPaymentCount = 0;
+    org.subscription.autoRenew = true;
+    org.limits.maxUsers = planCfg.maxUsers;
+    org.limits.maxStorageMB = planCfg.maxStorageMB;
+    await org.save();
+
+    const invoice = await SubscriptionInvoice.create({
+      organizationId: org._id,
+      plan,
+      billingCycle,
+      amount: baseAmount,
+      taxAmount,
+      totalAmount,
+      status: 'paid',
+      gateway,
+      paymentMethod,
+      paymentRef: `PAY-${Date.now()}`,
+      periodStart: now,
+      periodEnd,
+      paidAt: now,
+    });
+
+    await recordAudit({ action: 'UPDATE', entity: 'Organization', entityId: org._id, details: `Subscribed to ${plan} (${billingCycle})`, req });
+    res.json({ organization: org, invoice });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+router.post('/current/cancel-subscription', [auth, authorizeRoles('Organization Owner', 'admin')], async (req, res) => {
+  try {
+    if (!req.organizationId) return res.status(400).json({ msg: 'No organization linked' });
+    const org = await Organization.findById(req.organizationId);
+    if (!org) return res.status(404).json({ msg: 'Organization not found' });
+
+    org.subscription.status = 'cancelled';
+    org.subscription.cancelledAt = new Date();
+    org.subscription.cancelReason = req.body.reason || 'Cancelled by organization admin';
+    org.subscription.autoRenew = false;
+    await org.save();
+
+    res.json(org);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+// ==========================================
+// Platform Super Admin Tenant Console
+// ==========================================
+router.get('/admin/tenants', [auth, authorizePlatformAdmin], async (req, res) => {
+  try {
+    const orgs = await Organization.find({}).populate('owner', 'name email').sort({ createdAt: -1 }).lean();
+    const userCounts = await User.aggregate([
+      { $group: { _id: '$organizationId', count: { $sum: 1 } } },
+    ]);
+    const countMap = new Map(userCounts.map((u) => [String(u._id), u.count]));
+
+    let mrr = 0;
+    let activeCount = 0;
+    let suspendedCount = 0;
+
+    const tenants = orgs.map((o) => {
+      const cfg = getPlanConfig(o.subscription?.plan || 'free');
+      if (o.isActive && !o.suspension?.isSuspended) {
+        activeCount += 1;
+        if (o.subscription?.status === 'active') {
+          mrr += o.subscription.billingCycle === 'yearly' ? Math.round(cfg.yearlyPrice / 12) : cfg.monthlyPrice;
+        }
+      } else {
+        suspendedCount += 1;
+      }
+      return {
+        ...o,
+        userCount: countMap.get(String(o._id)) || 0,
+      };
+    });
+
+    res.json({
+      summary: {
+        totalTenants: tenants.length,
+        activeCount,
+        suspendedCount,
+        mrr,
+      },
+      tenants,
+    });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+router.post('/admin/tenants/:orgId/suspend', [auth, authorizePlatformAdmin], async (req, res) => {
+  try {
+    const org = await Organization.findByIdAndUpdate(
+      req.params.orgId,
+      {
+        $set: {
+          isActive: false,
+          'subscription.status': 'suspended',
+          suspension: {
+            isSuspended: true,
+            reason: req.body.reason || 'Suspended by Platform Super Admin',
+            suspendedAt: new Date(),
+            suspendedBy: req.user.id,
+          },
+        },
+      },
+      { new: true }
+    );
+    if (!org) return res.status(404).json({ msg: 'Tenant organization not found' });
+    res.json(org);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+router.post('/admin/tenants/:orgId/reactivate', [auth, authorizePlatformAdmin], async (req, res) => {
+  try {
+    const org = await Organization.findByIdAndUpdate(
+      req.params.orgId,
+      {
+        $set: {
+          isActive: true,
+          'subscription.status': 'active',
+          'suspension.isSuspended': false,
+          'suspension.reason': '',
+        },
+      },
+      { new: true }
+    );
+    if (!org) return res.status(404).json({ msg: 'Tenant organization not found' });
+    res.json(org);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
   }
 });
 
