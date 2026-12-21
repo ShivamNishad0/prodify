@@ -4,8 +4,10 @@ A comprehensive, full-stack Customer Relationship Management (CRM) system built 
 
 ## 🌐 Live Links
 
-- **Frontend App (Live)**: `https://prodify-crm-admin.netlify.app`
-- **Backend API (Live)**: `https://prodify-backend-cz2m.onrender.com`
+- **CRM Frontend App (Live)**: https://app.129.225.70.169.nip.io
+- **Public Website (Live)**: https://web.129.225.70.169.nip.io
+- **Backend API (Live)**: https://api.129.225.70.169.nip.io
+- **Keycloak SSO (Live)**: https://auth.129.225.70.169.nip.io
 - **GitHub Repository**: [ShivamNishad0/prodify](https://github.com/ShivamNishad0/prodify)
 
 ![Prodify CRM](asset/img/Home_Page.png)

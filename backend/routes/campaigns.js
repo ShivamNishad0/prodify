@@ -137,7 +137,7 @@ router.post('/unsubscribe', async (req, res) => {
           source: 'unsubscribe_link',
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
     res.json({ msg: 'Unsubscribed successfully', preference: pref });
   } catch (err) {
@@ -162,7 +162,7 @@ router.post('/bounce', [auth, authorizePermissions('email_templates.update')], a
         },
         $inc: { bounceCount: 1 },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
 
     if (campaignId) {
@@ -395,7 +395,7 @@ router.post('/consents', [auth, authorizePermissions('email_templates.update')],
           source: 'admin',
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
     res.json(pref);
   } catch (err) {
@@ -552,7 +552,7 @@ router.post('/', [auth, authorizePermissions('email_templates.create')], async (
 router.put('/:id', [auth, authorizePermissions('email_templates.update')], async (req, res) => {
   try {
     const clean = sanitizeTenantBody(req.body);
-    const campaign = await Campaign.findOneAndUpdate(scopeToOrg(req, { _id: req.params.id }), { $set: clean }, { new: true });
+    const campaign = await Campaign.findOneAndUpdate(scopeToOrg(req, { _id: req.params.id }), { $set: clean }, { returnDocument: 'after' });
     if (!campaign) return res.status(404).json({ msg: 'Campaign not found' });
     res.json(campaign);
   } catch (err) {

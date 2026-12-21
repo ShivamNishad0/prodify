@@ -104,7 +104,7 @@ async function deductStockAtomically(req, items, warehouseId, reason) {
       const updated = await Product.findOneAndUpdate(
         scopeToOrg(req, { _id: item.product, quantity: { $gte: item.quantity } }),
         { $inc: { quantity: -item.quantity, salesCount: item.quantity } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       if (!updated) {
         throw Object.assign(

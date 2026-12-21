@@ -10,11 +10,23 @@ const Invite = require('../models/Invite');
 const Role = require('../models/Role');
 const Document = require('../models/Document');
 const SubscriptionInvoice = require('../models/SubscriptionInvoice');
+const Department = require('../models/Department');
+const Branch = require('../models/Branch');
 const auth = require('../middleware/auth');
 const { authorizeRoles, authorizePlatformAdmin, ROLE_PERMISSIONS } = require('../middleware/roleAuth');
+const { z, validateBody } = require('../middleware/validate');
 const { PLAN_CATALOG, getPlanConfig } = require('../utils/plans');
 const { validateGSTIN } = require('../utils/gst');
-const { recordAudit, notifyUser } = require('../utils/crmAutomation');
+const { scopeToOrg, sanitizeTenantBody, recordAudit, notifyUser } = require('../utils/crmAutomation');
+
+const registerOrgSchema = z.object({
+  organizationName: z.string().min(2, 'organizationName is required'),
+  name: z.string().min(2, 'name is required'),
+  email: z.string().email('Valid email is required'),
+  password: z.string().min(6, 'Password must be at least 6 characters'),
+  phone: z.string().optional(),
+  gstin: z.string().optional(),
+});
 
 const router = express.Router();
 
@@ -23,7 +35,7 @@ const router = express.Router();
  * @desc    Self-serve SaaS onboarding: creates a new Organization and its initial Admin user
  * @access  Public
  */
-router.post('/register', async (req, res) => {
+router.post('/register', validateBody(registerOrgSchema), async (req, res) => {
   try {
     const { organizationName, name, email, password, phone, gstin } = req.body;
     if (!organizationName || !name || !email || !password) {
@@ -143,7 +155,7 @@ router.put('/current', [auth, authorizeRoles('admin', 'CEO')], async (req, res) 
     const organization = await Organization.findByIdAndUpdate(
       req.organizationId,
       { $set: updateData },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!organization) {
       return res.status(404).json({ msg: 'Organization not found' });
@@ -453,7 +465,7 @@ router.put('/members/:userId/permissions', [auth, authorizeRoles('Organization O
     if (teamId !== undefined) updateData.teamId = teamId || null;
     if (typeof isActive === 'boolean') updateData.isActive = isActive;
 
-    const member = await User.findOneAndUpdate(query, { $set: updateData }, { new: true }).select('-password');
+    const member = await User.findOneAndUpdate(query, { $set: updateData }, { returnDocument: 'after' }).select('-password');
     if (!member) return res.status(404).json({ msg: 'Member not found in your organization' });
 
     await recordAudit({ action: 'UPDATE', entity: 'User', entityId: member._id, details: `Updated permissions/role for ${member.email}`, changes: updateData, req });
@@ -697,7 +709,7 @@ router.post('/admin/tenants/:orgId/suspend', [auth, authorizePlatformAdmin], asy
           },
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!org) return res.status(404).json({ msg: 'Tenant organization not found' });
     res.json(org);
@@ -719,12 +731,110 @@ router.post('/admin/tenants/:orgId/reactivate', [auth, authorizePlatformAdmin], 
           'suspension.reason': '',
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!org) return res.status(404).json({ msg: 'Tenant organization not found' });
     res.json(org);
   } catch (err) {
     console.error(err.message);
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+// ==========================================
+// Departments, Branches & Multi-Org Switcher
+// ==========================================
+router.get('/departments', auth, async (req, res) => {
+  try {
+    const depts = await Department.find(scopeToOrg(req, {})).populate('manager', 'name email').sort({ name: 1 });
+    res.json(depts);
+  } catch (err) {
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+router.post('/departments', [auth, authorizeRoles('Organization Owner', 'admin', 'CEO')], async (req, res) => {
+  try {
+    if (!req.organizationId) return res.status(400).json({ msg: 'Organization required' });
+    const clean = sanitizeTenantBody(req.body);
+    if (!clean.name) return res.status(400).json({ msg: 'Department name is required' });
+    const dept = await Department.create({ ...clean, organizationId: req.organizationId });
+    res.status(201).json(dept);
+  } catch (err) {
+    if (err.code === 11000) return res.status(400).json({ msg: 'Department already exists' });
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+router.delete('/departments/:id', [auth, authorizeRoles('Organization Owner', 'admin')], async (req, res) => {
+  try {
+    const deleted = await Department.findOneAndDelete(scopeToOrg(req, { _id: req.params.id }));
+    if (!deleted) return res.status(404).json({ msg: 'Department not found' });
+    res.json({ msg: 'Department deleted' });
+  } catch (err) {
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+router.get('/branches', auth, async (req, res) => {
+  try {
+    const branches = await Branch.find(scopeToOrg(req, {})).populate('manager', 'name email').sort({ isDefault: -1, name: 1 });
+    res.json(branches);
+  } catch (err) {
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+router.post('/branches', [auth, authorizeRoles('Organization Owner', 'admin', 'CEO')], async (req, res) => {
+  try {
+    if (!req.organizationId) return res.status(400).json({ msg: 'Organization required' });
+    const clean = sanitizeTenantBody(req.body);
+    if (!clean.name || !clean.code) return res.status(400).json({ msg: 'Branch name and code are required' });
+    const branch = await Branch.create({ ...clean, organizationId: req.organizationId });
+    res.status(201).json(branch);
+  } catch (err) {
+    if (err.code === 11000) return res.status(400).json({ msg: 'Branch code already exists' });
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+router.delete('/branches/:id', [auth, authorizeRoles('Organization Owner', 'admin')], async (req, res) => {
+  try {
+    const deleted = await Branch.findOneAndDelete(scopeToOrg(req, { _id: req.params.id }));
+    if (!deleted) return res.status(404).json({ msg: 'Branch not found' });
+    res.json({ msg: 'Branch deleted' });
+  } catch (err) {
+    res.status(500).json({ msg: 'Server error' });
+  }
+});
+
+router.post('/switch', auth, async (req, res) => {
+  try {
+    const { organizationId } = req.body;
+    if (!organizationId) return res.status(400).json({ msg: 'organizationId is required' });
+
+    const user = await User.findById(req.user.id);
+    if (!user) return res.status(404).json({ msg: 'User not found' });
+
+    const membership = (user.memberships || []).find((m) => String(m.organizationId) === String(organizationId));
+    const isCurrent = String(user.organizationId || '') === String(organizationId);
+    if (!membership && !isCurrent) {
+      return res.status(403).json({ msg: 'You do not belong to the requested organization' });
+    }
+
+    user.organizationId = organizationId;
+    if (membership?.role) user.role = membership.role;
+    if (membership?.departmentId !== undefined) user.departmentId = membership.departmentId;
+    if (membership?.branchId !== undefined) user.branchId = membership.branchId;
+    await user.save();
+
+    const token = jwt.sign(
+      { user: { id: user.id, role: user.role, organizationId: user.organizationId } },
+      process.env.JWT_SECRET,
+      { expiresIn: process.env.JWT_EXPIRE || '1h' }
+    );
+    res.json({ token, organizationId: user.organizationId, role: user.role });
+  } catch (err) {
     res.status(500).json({ msg: 'Server error' });
   }
 });

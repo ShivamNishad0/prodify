@@ -310,7 +310,7 @@ router.put('/:id', [auth, authorizePermissions('invoices.update')], async (req, 
       updates.taxAmount = totals.taxAmount;
       updates.totalAmount = totals.totalAmount;
     }
-    const invoice = await Invoice.findOneAndUpdate(scopeToOrg(req, { _id: req.params.id }), updates, { new: true });
+    const invoice = await Invoice.findOneAndUpdate(scopeToOrg(req, { _id: req.params.id }), updates, { returnDocument: 'after' });
     if (!invoice) return res.status(404).json({ msg: 'Invoice not found' });
     res.json(invoice);
   } catch (err) {
@@ -325,7 +325,7 @@ router.put('/:id/send', [auth, authorizePermissions('invoices.update')], async (
     const invoice = await Invoice.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.id }),
       { status: 'sent', sentAt: new Date() },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!invoice) return res.status(404).json({ msg: 'Invoice not found' });
     res.json(invoice);
@@ -461,7 +461,7 @@ router.put('/:id/restore', [auth, authorizePermissions('invoices.update')], asyn
     const invoice = await Invoice.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.id }),
       { isDeleted: false, deletedAt: null },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!invoice) return res.status(404).json({ msg: 'Invoice not found' });
     res.json(invoice);

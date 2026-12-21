@@ -248,7 +248,7 @@ router.post('/:id/reconcile', [auth, authorizePermissions('payments.update')], a
         reconciledAt: new Date(),
         reconciledBy: req.user.id,
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!payment) return res.status(404).json({ msg: 'Payment not found' });
     res.json(payment);

@@ -227,7 +227,7 @@ async function processWorkflowQueue({ limit = 25 } = {}) {
     const job = await WorkflowJob.findOneAndUpdate(
       { status: { $in: ['queued', 'retrying'] }, nextRunAt: { $lte: now } },
       { $set: { status: 'processing' } },
-      { sort: { nextRunAt: 1 }, new: true }
+      { sort: { nextRunAt: 1 }, returnDocument: 'after' }
     );
     if (!job) break;
 

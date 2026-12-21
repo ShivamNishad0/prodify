@@ -227,7 +227,7 @@ router.put('/:id', [auth, authorizePermissions('deals.update')], async (req, res
     const deal = await Deal.findOneAndUpdate(
       scopeRecordAccess(req, { _id: req.params.id }, 'assignedTo'),
       mongoUpdate,
-      { new: true }
+      { returnDocument: 'after' }
     )
       .populate('customer', 'name email')
       .populate('assignedTo', 'name email');
@@ -326,7 +326,7 @@ router.post('/:id/approve', [auth, authorizeRoles('Organization Owner', 'admin',
           approvalNotes: notes || '',
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!deal) return res.status(404).json({ msg: 'Deal not found' });
 
@@ -375,7 +375,7 @@ router.delete('/:id', [auth, authorizePermissions('deals.delete')], async (req, 
     const deal = await Deal.findOneAndUpdate(
       scopeRecordAccess(req, { _id: req.params.id }, 'assignedTo'),
       { isDeleted: true, deletedAt: new Date() },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!deal) return res.status(404).json({ msg: 'Deal not found' });
     await recordAudit({ action: 'DELETE', entity: 'Deal', entityId: deal._id, details: `Archived deal "${deal.title}"`, req });
@@ -392,7 +392,7 @@ router.put('/:id/restore', [auth, authorizePermissions('deals.update')], async (
     const deal = await Deal.findOneAndUpdate(
       scopeRecordAccess(req, { _id: req.params.id }, 'assignedTo'),
       { isDeleted: false, deletedAt: null },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!deal) return res.status(404).json({ msg: 'Deal not found' });
     await recordAudit({ action: 'RESTORE', entity: 'Deal', entityId: deal._id, details: `Restored deal "${deal.title}"`, req });

@@ -116,7 +116,7 @@ router.put('/sla-policies/:policyId', [auth, authorizePermissions('tickets.updat
     const policy = await SlaPolicy.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.policyId }),
       { $set: cleanBody },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!policy) return res.status(404).json({ msg: 'SLA policy not found' });
     res.json(policy);

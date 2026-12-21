@@ -283,7 +283,7 @@ router.post('/:id/view', async (req, res) => {
     const article = await Article.findByIdAndUpdate(
       req.params.id,
       { $inc: { views: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     ).select('views');
     if (!article) return res.status(404).json({ msg: 'Article not found' });
     res.json({ views: article.views });
@@ -309,7 +309,7 @@ router.post('/:id/feedback', async (req, res) => {
         },
       },
     };
-    const article = await Article.findByIdAndUpdate(req.params.id, update, { new: true })
+    const article = await Article.findByIdAndUpdate(req.params.id, update, { returnDocument: 'after' })
       .select('helpfulCount notHelpfulCount');
     if (!article) return res.status(404).json({ msg: 'Article not found' });
     res.json(article);

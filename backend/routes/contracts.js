@@ -80,7 +80,7 @@ router.put('/:id', [auth, authorizePermissions('contracts.update')], async (req,
     const contract = await Contract.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.id }),
       { $set: sanitizeTenantBody(req.body) },
-      { new: true }
+      { returnDocument: 'after' }
     );
     res.json(contract);
   } catch (err) {
@@ -99,7 +99,7 @@ router.delete('/:id', [auth, authorizePermissions('contracts.delete')], async (r
     const contract = await Contract.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.id }),
       { isDeleted: true, deletedAt: new Date() },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!contract) return res.status(404).json({ msg: 'Contract not found' });
     res.json({ msg: 'Contract archived' });
@@ -114,7 +114,7 @@ router.put('/:id/restore', [auth, authorizePermissions('contracts.update')], asy
     const contract = await Contract.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.id }),
       { isDeleted: false, deletedAt: null },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!contract) return res.status(404).json({ msg: 'Contract not found' });
     res.json(contract);

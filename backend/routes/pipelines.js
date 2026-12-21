@@ -53,7 +53,7 @@ router.put('/:id', [auth, authorizeRoles('Organization Owner', 'admin', 'CEO', '
     const pipeline = await Pipeline.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.id }),
       { $set: clean },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!pipeline) return res.status(404).json({ msg: 'Pipeline not found' });
     res.json(pipeline);

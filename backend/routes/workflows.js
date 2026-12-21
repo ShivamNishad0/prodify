@@ -44,7 +44,7 @@ router.post('/jobs/:jobId/retry', [auth, authorizePermissions('workflows.update'
     const job = await WorkflowJob.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.jobId }),
       { $set: { status: 'queued', nextRunAt: new Date(), lastError: '' } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!job) return res.status(404).json({ msg: 'Job not found' });
     const processed = await processWorkflowQueue({ limit: 5 });

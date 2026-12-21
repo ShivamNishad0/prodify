@@ -6,6 +6,12 @@ const crypto = require('crypto');
 const User = require('../models/User');
 const Session = require('../models/Session');
 const { recordAudit } = require('../utils/crmAutomation');
+const { z, validateBody } = require('../middleware/validate');
+
+const loginSchema = z.object({
+  email: z.string().email('Valid email is required'),
+  password: z.string().min(1, 'Password is required'),
+});
 
 function hashToken(rawToken) {
   return crypto.createHash('sha256').update(String(rawToken)).digest('hex');
@@ -129,7 +135,7 @@ router.post('/register', async (req, res) => {
 });
 
 // Login user - Supports both local and Keycloak-linked accounts
-router.post('/login', async (req, res) => {
+router.post('/login', validateBody(loginSchema), async (req, res) => {
   try {
     const { email, password } = req.body;
 
@@ -160,10 +166,28 @@ router.post('/login', async (req, res) => {
       return res.status(403).json({ msg: 'Account is deactivated. Contact your organization admin.' });
     }
 
+    if (user.lockUntil && user.lockUntil > new Date()) {
+      const retryMinutes = Math.ceil((user.lockUntil.getTime() - Date.now()) / 60000);
+      return res.status(423).json({
+        msg: `Account temporarily locked due to multiple failed login attempts. Try again in ${retryMinutes} minute(s).`,
+      });
+    }
+
     // Check password
     const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) {
+      const attempts = (user.failedLoginAttempts || 0) + 1;
+      user.failedLoginAttempts = attempts;
+      if (attempts >= 5) {
+        user.lockUntil = new Date(Date.now() + 15 * 60 * 1000);
+      }
+      await user.save();
       return res.status(400).json({ msg: 'Invalid credentials' });
+    }
+
+    if (user.failedLoginAttempts > 0 || user.lockUntil) {
+      user.failedLoginAttempts = 0;
+      user.lockUntil = null;
     }
 
     // Enforce MFA if enabled on account
@@ -457,7 +481,7 @@ router.put('/profile', async (req, res) => {
     const user = await User.findByIdAndUpdate(
       decoded.user.id,
       updateData,
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).select('-password');
 
     res.json(user);
@@ -496,7 +520,7 @@ router.put('/avatar', avatarUpload.single('avatar'), async (req, res) => {
     const user = await User.findByIdAndUpdate(
       decoded.user.id,
       { avatar: avatarUrl },
-      { new: true }
+      { returnDocument: 'after' }
     ).select('-password');
 
     res.json(user);
@@ -642,7 +666,7 @@ router.delete('/sessions/:id', auth, async (req, res) => {
     const session = await Session.findOneAndUpdate(
       { _id: req.params.id, user: req.user.id },
       { $set: { isRevoked: true } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!session) return res.status(404).json({ msg: 'Session not found' });
     res.json({ msg: 'Session revoked' });

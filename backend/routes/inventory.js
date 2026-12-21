@@ -47,7 +47,7 @@ router.put('/warehouses/:wId', [auth, authorizePermissions('inventory.update')],
     const warehouse = await Warehouse.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.wId }),
       { $set: clean },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!warehouse) return res.status(404).json({ msg: 'Warehouse not found' });
     res.json(warehouse);
@@ -102,7 +102,7 @@ router.put('/suppliers/:sId', [auth, authorizePermissions('inventory.update')], 
     const supplier = await Supplier.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.sId }),
       { $set: clean },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!supplier) return res.status(404).json({ msg: 'Supplier not found' });
     res.json(supplier);
@@ -232,7 +232,7 @@ router.post('/purchase-orders/:poId/receive', [auth, authorizePermissions('inven
               },
             },
           },
-          { upsert: true, new: true }
+          { upsert: true, returnDocument: 'after' }
         );
       }
 
@@ -286,7 +286,7 @@ router.post('/transfer', [auth, authorizePermissions('inventory.update')], async
           },
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!source) {
@@ -320,7 +320,7 @@ router.post('/transfer', [auth, authorizePermissions('inventory.update')], async
           },
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
 
     res.json({ source, target });
@@ -437,7 +437,7 @@ router.post('/:id/restock', [auth, authorizePermissions('inventory.update')], as
           },
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!item) return res.status(404).json({ msg: 'Item not found' });
 
@@ -474,7 +474,7 @@ router.post('/:id/adjust', [auth, authorizePermissions('inventory.update')], asy
           },
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!item) return res.status(400).json({ msg: 'Item not found or insufficient stock for negative adjustment' });
 
@@ -526,7 +526,7 @@ router.post('/:id/reserve', [auth, authorizePermissions('inventory.update')], as
           },
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!item) return res.status(400).json({ msg: 'Item not found or insufficient available stock to reserve' });
     res.json(item);
@@ -556,7 +556,7 @@ router.post('/:id/release', [auth, authorizePermissions('inventory.update')], as
           },
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!item) return res.status(400).json({ msg: 'Item not found or insufficient reserved stock to release' });
     res.json(item);

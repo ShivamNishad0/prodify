@@ -49,7 +49,7 @@ router.post('/', auth, async (req, res) => {
 router.put('/:id', auth, async (req, res) => {
   try {
     const updates = sanitizeTenantBody(req.body);
-    const template = await EmailTemplate.findOneAndUpdate(scopeToOrg(req, { _id: req.params.id }), updates, { new: true });
+    const template = await EmailTemplate.findOneAndUpdate(scopeToOrg(req, { _id: req.params.id }), updates, { returnDocument: 'after' });
     if (!template) return res.status(404).json({ msg: 'Template not found' });
     res.json(template);
   } catch (err) {

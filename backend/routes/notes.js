@@ -56,7 +56,7 @@ router.put('/:id', auth, async (req, res) => {
     note = await Note.findByIdAndUpdate(
       req.params.id,
       { $set: { content, color } },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     res.json(note);

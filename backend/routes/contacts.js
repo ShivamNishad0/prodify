@@ -217,7 +217,7 @@ router.put('/:id', [auth, authorizePermissions('customers.update')], async (req,
     const contact = await Customer.findOneAndUpdate(
       scopeRecordAccess(req, { _id: req.params.id }, 'owner'),
       { $set: clean },
-      { new: true }
+      { returnDocument: 'after' }
     )
       .populate('account', 'name')
       .populate('owner', 'name email');
@@ -261,7 +261,7 @@ router.delete('/:id', [auth, authorizePermissions('customers.delete')], async (r
     const contact = await Customer.findOneAndUpdate(
       scopeRecordAccess(req, { _id: req.params.id }, 'owner'),
       { isDeleted: true, deletedAt: new Date() },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!contact) return res.status(404).json({ msg: 'Contact not found' });
     await recordAudit({ action: 'DELETE', entity: 'Contact', entityId: contact._id, details: `Archived contact "${contact.name}"`, req });

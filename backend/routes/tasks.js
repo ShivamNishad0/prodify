@@ -259,7 +259,7 @@ router.put('/:id', [auth, authorizePermissions('tasks.update')], async (req, res
     const task = await Task.findOneAndUpdate(
       scopeRecordAccess(req, { _id: req.params.id }, 'assignedTo'),
       { ...clean, updatedAt: Date.now() },
-      { new: true }
+      { returnDocument: 'after' }
     ).populate('assignedTo', 'name email');
     if (!task) return res.status(404).json({ msg: 'Task not found' });
     res.json(task);
@@ -334,7 +334,7 @@ router.post('/:id/comments', [auth, authorizePermissions('tasks.update')], async
     const task = await Task.findOneAndUpdate(
       scopeRecordAccess(req, { _id: req.params.id }, 'assignedTo'),
       { $push: { comments: { user: req.user.id, text } } },
-      { new: true }
+      { returnDocument: 'after' }
     ).populate('comments.user', 'name');
 
     if (!task) return res.status(404).json({ msg: 'Task not found' });

@@ -84,6 +84,30 @@ const userSchema = new mongoose.Schema({
     secret: { type: String, default: '' },
     recoveryCodes: [{ type: String }],
   },
+  failedLoginAttempts: {
+    type: Number,
+    default: 0,
+  },
+  lockUntil: {
+    type: Date,
+    default: null,
+  },
+  departmentId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Department',
+    default: null,
+  },
+  branchId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Branch',
+    default: null,
+  },
+  memberships: [{
+    organizationId: { type: mongoose.Schema.Types.ObjectId, ref: 'Organization', required: true },
+    role: { type: String, default: 'Employee' },
+    departmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Department', default: null },
+    branchId: { type: mongoose.Schema.Types.ObjectId, ref: 'Branch', default: null },
+  }],
   isWebsiteUser: {
     type: Boolean,
     default: false,

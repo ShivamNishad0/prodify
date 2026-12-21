@@ -356,7 +356,7 @@ router.put('/:id', [auth, authorizePermissions('leads.update')], async (req, res
     const lead = await Lead.findOneAndUpdate(
       scopeRecordAccess(req, { _id: req.params.id }, 'assignedTo'),
       updateOps,
-      { new: true }
+      { returnDocument: 'after' }
     ).populate('assignedTo', 'name email');
 
     if (assignedTo && String(assignedTo) !== String(existing.assignedTo || '') && String(assignedTo) !== String(req.user.id)) {
@@ -384,7 +384,7 @@ router.post('/:id/follow-up', [auth, authorizePermissions('leads.update')], asyn
     const lead = await Lead.findOneAndUpdate(
       scopeRecordAccess(req, { _id: req.params.id }, 'assignedTo'),
       { $set: { nextFollowUpAt: new Date(dueDate), updatedAt: Date.now() } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!lead) return res.status(404).json({ msg: 'Lead not found' });
 

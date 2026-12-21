@@ -465,7 +465,7 @@ router.delete('/:id', [auth, authorizePermissions('quotations.delete')], async (
     const quotation = await Quotation.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.id }),
       { isDeleted: true, deletedAt: new Date() },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!quotation) return res.status(404).json({ msg: 'Quotation not found' });
     await recordAudit({ action: 'DELETE', entity: 'Quotation', entityId: quotation._id, details: `Archived quotation ${quotation.quotationNumber}`, req });

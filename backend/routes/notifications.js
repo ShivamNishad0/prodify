@@ -59,7 +59,7 @@ router.put('/:id/read', auth, async (req, res) => {
     notification = await Notification.findByIdAndUpdate(
       req.params.id,
       { $set: { isRead: true } },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     res.json(notification);

@@ -167,3 +167,30 @@ test('MFA TOTP and hashed recovery code verification work and consume recovery c
   assert.equal(saved, true);
   assert.equal(fakeUser.mfa.recoveryCodes.length, 0);
 });
+
+test('Zod validateBody middleware rejects invalid payloads and strips unknown fields', () => {
+  const { z, validateBody } = require('../middleware/validate');
+  const schema = z.object({ email: z.string().email(), name: z.string().min(2) });
+  const mw = validateBody(schema);
+
+  const createRes = () => {
+    const res = { statusCode: 200, body: null };
+    res.status = (code) => { res.statusCode = code; return res; };
+    res.json = (data) => { res.body = data; return res; };
+    return res;
+  };
+
+  let nextCalled = false;
+  const badReq = { body: { email: 'not-an-email', name: 'A' } };
+  const badRes = createRes();
+  mw(badReq, badRes, () => { nextCalled = true; });
+  assert.equal(nextCalled, false);
+  assert.equal(badRes.statusCode, 400);
+
+  nextCalled = false;
+  const goodReq = { body: { email: 'a@b.com', name: 'Alice', organizationId: 'spoofed' } };
+  const goodRes = createRes();
+  mw(goodReq, goodRes, () => { nextCalled = true; });
+  assert.equal(nextCalled, true);
+  assert.equal('organizationId' in goodReq.body, false);
+});

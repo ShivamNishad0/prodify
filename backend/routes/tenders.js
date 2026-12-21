@@ -160,7 +160,7 @@ router.put('/:id', [auth, authorizeRoles('admin', 'ceo', 'manager')], async (req
     tender = await Tender.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.id }),
       { $set: sanitizeTenantBody(req.body) },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     res.json(tender);

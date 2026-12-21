@@ -53,6 +53,14 @@ const connectDB = async () => {
 };
 
 // --- 5. MIDDLEWARE ---
+app.use((req, res, next) => {
+  const crypto = require('crypto');
+  const reqId = req.header('x-request-id') || crypto.randomUUID();
+  req.requestId = reqId;
+  res.setHeader('X-Request-Id', reqId);
+  next();
+});
+
 app.use(helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' }
 }));

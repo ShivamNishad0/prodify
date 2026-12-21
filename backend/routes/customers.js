@@ -179,7 +179,7 @@ router.put('/:id', [auth, authorizePermissions('customers.update')], async (req,
     const customer = await Customer.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.id }),
       { ...clean, updatedAt: Date.now() },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!customer) {
       return res.status(404).json({ msg: 'Customer not found' });
@@ -197,7 +197,7 @@ router.delete('/:id', [auth, authorizePermissions('customers.delete')], async (r
     const customer = await Customer.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.id }),
       { isDeleted: true, deletedAt: new Date() },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!customer) {
       return res.status(404).json({ msg: 'Customer not found' });
@@ -216,7 +216,7 @@ router.put('/:id/restore', [auth, authorizePermissions('customers.update')], asy
     const customer = await Customer.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.id }),
       { isDeleted: false, deletedAt: null },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!customer) {
       return res.status(404).json({ msg: 'Customer not found' });
@@ -284,7 +284,7 @@ router.post('/:id/tags', [auth, authorizePermissions('customers.update')], async
     const customer = await Customer.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.id }),
       { $addToSet: { tags: { $each: Array.isArray(tags) ? tags : [tags] } } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     res.json(customer);
   } catch (err) {
@@ -297,7 +297,7 @@ router.delete('/:id/tags/:tag', [auth, authorizePermissions('customers.update')]
     const customer = await Customer.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.id }),
       { $pull: { tags: req.params.tag } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     res.json(customer);
   } catch (err) {
@@ -308,7 +308,7 @@ router.delete('/:id/tags/:tag', [auth, authorizePermissions('customers.update')]
 router.put('/:id/segment', auth, async (req, res) => {
   try {
     const { segment } = req.body;
-    const customer = await Customer.findByIdAndUpdate(req.params.id, { segment }, { new: true });
+    const customer = await Customer.findByIdAndUpdate(req.params.id, { segment }, { returnDocument: 'after' });
     res.json(customer);
   } catch (err) {
     res.status(500).send('Server error');

@@ -280,7 +280,7 @@ router.put('/:id', [auth, authorizePermissions('products.update')], upload.singl
     const product = await Product.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.id }),
       updateData,
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     if (!product) {

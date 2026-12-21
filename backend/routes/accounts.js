@@ -168,7 +168,7 @@ router.put('/:id', [auth, authorizePermissions('accounts.update')], async (req, 
     const account = await Account.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.id }),
       { $set: clean },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!account) return res.status(404).json({ msg: 'Account not found' });
     await recordAudit({ action: 'UPDATE', entity: 'Account', entityId: account._id, details: `Updated account "${account.name}"`, req });
@@ -210,7 +210,7 @@ router.delete('/:id', [auth, authorizePermissions('accounts.delete')], async (re
     const account = await Account.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.id }),
       { isDeleted: true, deletedAt: new Date() },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!account) return res.status(404).json({ msg: 'Account not found' });
     await recordAudit({ action: 'DELETE', entity: 'Account', entityId: account._id, details: `Archived account "${account.name}"`, req });
@@ -227,7 +227,7 @@ router.put('/:id/restore', [auth, authorizePermissions('accounts.update')], asyn
     const account = await Account.findOneAndUpdate(
       scopeToOrg(req, { _id: req.params.id }),
       { isDeleted: false, deletedAt: null },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!account) return res.status(404).json({ msg: 'Account not found' });
     await recordAudit({ action: 'RESTORE', entity: 'Account', entityId: account._id, details: `Restored account "${account.name}"`, req });
